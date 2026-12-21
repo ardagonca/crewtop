@@ -28,16 +28,18 @@ def parse_amount(text: str) -> int:
 
 
 class Limits:
-    """~/.crewtop/limits.json: {"budget": tokens per run (0 = off), "worktree": bool, "eco": bool, "context_windows": {model part: tokens}}."""
+    """~/.crewtop/limits.json: {"budget": tokens per run (0 = off), "worktree": bool, "eco": bool, "notify": bool, "context_windows": {model part: tokens}}."""
 
     def __init__(self, store: Path, persist: bool = True):
         self.path, self.persist = store / "limits.json", persist
         self.budget, self.worktree, self.eco, self.context_windows = 0, False, False, {}
+        self.notify = True
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
             self.budget = max(0, int(data.get("budget", 0)))
             self.worktree = data.get("worktree") is True
             self.eco = data.get("eco") is True
+            self.notify = data.get("notify") is not False
             self.context_windows = {str(k): int(v) for k, v in data.get("context_windows", {}).items() if int(v) > 0}
         except (OSError, ValueError, TypeError, AttributeError):
             pass
@@ -46,7 +48,7 @@ class Limits:
         if not self.persist:
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps({"budget": self.budget, "worktree": self.worktree, "eco": self.eco,
+        self.path.write_text(json.dumps({"budget": self.budget, "worktree": self.worktree, "eco": self.eco, "notify": self.notify,
                                          "context_windows": self.context_windows}), encoding="utf-8")
 
 

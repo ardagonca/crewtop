@@ -44,6 +44,7 @@ from .agent import BACKENDS, REPORT_TAG, STORE, Agent
 from .core import Limits, ManagerCore, parse_amount
 from .manager import agy_models, build_prompt, parse_block, split_blocks, summarize
 from .manager_policy import DEFAULT_MODEL
+from .notify import toast
 from .parser import Event
 from .quota import agy_source, codex_source, fetch_agy_quota, from_windows, providers
 from .skills import expand, load as load_skills
@@ -66,7 +67,7 @@ LANGS = {".py": "python", ".md": "markdown", ".json": "json", ".toml": "toml", "
          ".java": "java", ".xml": "xml", ".sh": "bash"}
 PLACEHOLDER = ("  ╭──────────────────────────────╮\n  │ ✻ Welcome to crewtop!        │\n  ╰──────────────────────────────╯\n\n  Ctrl+P  open file         F4  dashboard\n  Ctrl+F  find         Ctrl+G  go to line\n  Ctrl+W  close tab       Ctrl+B  explorer\n"
                "  Ctrl+D  agent change (diff)\n\n  A file an agent writes opens here automatically.")
-COMMANDS = {"mode", "new", "stop", "resume", "clear", "help", "code", "manager", "manager-model", "compact", "rm", "open", "budget", "worktree", "eco"}
+COMMANDS = {"mode", "new", "stop", "resume", "clear", "help", "code", "manager", "manager-model", "compact", "rm", "open", "budget", "worktree", "eco", "allow", "notify"}
 CARD_H = 5  # 4 lines + blank
 # one line each for the "/" menu above the command box
 COMMAND_HELP = {
@@ -74,7 +75,9 @@ COMMAND_HELP = {
     "rm": "remove an agent from the list", "open": "open a file", "mode": "change permission mode", "manager-model": "choose the manager model",
     "compact": "compact the manager context", "clear": "clear the feed", "code": "change the screen layout",
     "budget": "set a token limit (500k / off)", "worktree": "separate git worktree per agent (on / off)", "help": "help",
-    "eco": "use fewer tokens: tighter limits + project notes (on / off)"}
+    "eco": "use fewer tokens: tighter limits + project notes (on / off)",
+    "allow": "give a waiting agent one step more permission and continue (F8)",
+    "notify": "sound + Windows notification when the crew needs you (on / off / test)"}
 MAX_FILES = 5000
 GIT_COLORS = {"M": YELLOW, "A": GREEN, "U": GREEN, "D": RED, "R": CYAN}
 HELP = """\
@@ -112,12 +115,14 @@ COMMANDS (type in the box)
   /budget 500k|off     pause automatic manager work after this many tokens (this run)
   /worktree on|off     give each new worker its own git worktree and branch
   /eco on|off          spend fewer tokens: 3 workers, 4 auto turns, fresh worker sessions with a short project note
+  /allow [name]        a waiting agent gets one step more permission and continues (F8)
+  /notify on|off|test  sound + Windows notification when work ends or an agent needs you
   /clear               clear the feed               /code         change layout (F7)
 
 F4 DASHBOARD (abtop style): context/quota (claude 5h·7d, gemini), tokens, projects, table of all agents,
   tool timeline of the selected agent. Select an agent: Alt+↑/↓ or click its row.
 F7 layout: normal → wide agents → editor only.
-Shortcuts: F1 help · F2 new agent · F3 manager · F4 dashboard · F5 token graphs · F6 web panel · F7 layout · Ctrl+Q quit
+Shortcuts: F1 help · F2 new agent · F3 manager · F4 dashboard · F5 token graphs · F6 web panel · F7 layout · F8 allow · Ctrl+Q quit
 Statuses: ● working  ● waiting (needs permission)  ● idle  ● error  ● stopped
 
 Esc closes this.
@@ -209,8 +214,16 @@ def tool_arg(m: dict, cwd: str) -> str:
     return str(m["input"].get("command") or next(iter(m["input"].values()), ""))
 
 
+# One step more permission per press; never a mode without a sandbox ("bypassPermissions", "bypass", "full-auto").
+NEXT_MODE = {"claude": {"manual": "acceptEdits", "plan": "acceptEdits", "dontAsk": "acceptEdits", "acceptEdits": "auto"},
+             "agy": {"plan": "accept-edits", "accept-edits": "auto"},
+             "codex": {"read-only": "workspace-write"}}
+
+
 def now_of(a: Agent) -> tuple[str, str]:
     """(text, style): what the agent is doing / writing right now."""
+    if a.status == "waiting" and a.role != "manager" and (mode := NEXT_MODE[a.backend].get(a.permission_mode)):
+        return f"▶ F8: allow ({mode}) and continue", ORANGE
     if a.status == "stopped":
         return "stopped — /resume " + a.name, MUTED
     for m in reversed(a.messages):
@@ -417,6 +430,11 @@ class MsgInput(CompletingArea):
             return agents + [("done", "all finished workers") if cmd == "rm" else ("all", "all agents")]
         if cmd == "mode":
             return agents
+        if cmd == "allow":
+            return [(a.name, f"{a.backend} · {a.permission_mode}") for a in app.agents if a.status == "waiting" and a.role != "manager"]
+        if cmd == "notify":
+            return [(v, "send one now" if v == "test" else "current" if (v == "on") == app.limits.notify else f"turn {v}")
+                    for v in ("on", "off", "test")]
         if cmd in ("eco", "worktree"):
             now = app.limits.eco if cmd == "eco" else app.limits.worktree
             return [(v, "current" if (v == "on") == now else f"turn {v}") for v in ("on", "off")]
@@ -1028,7 +1046,7 @@ class CrewtopApp(ManagerCore, App):
     """
     BINDINGS = [
         Binding("f1", "help", priority=True), Binding("f2", "new", priority=True), Binding("f3", "mgr", priority=True),
-        Binding("f5", "usage", priority=True), Binding("f6", "web", priority=True), Binding("f7", "layout", priority=True), Binding("f4", "dash", priority=True),
+        Binding("f5", "usage", priority=True), Binding("f6", "web", priority=True), Binding("f7", "layout", priority=True), Binding("f8", "allow", priority=True), Binding("f4", "dash", priority=True),
         Binding("alt+up", "sel(-1)", priority=True), Binding("alt+down", "sel(1)", priority=True),
         Binding("ctrl+s", "save", priority=True),
         Binding("ctrl+p", "quick_open", priority=True), Binding("ctrl+f", "find", priority=True),
@@ -1203,6 +1221,7 @@ class CrewtopApp(ManagerCore, App):
                            ("#msg", "❯ command  (manager delegates · @name task · @all everyone · Enter send · Shift+Enter newline)")):
             self.query_one(sel).border_title = title
         self.set_interval(0.15, self.spin_star)
+        self.set_interval(1, self.check_notify)
         self.show_root_name()
         base = TextAreaTheme.get_builtin_theme("vscode_dark")  # same colours, but no background → the terminal shows through
         ed = self.query_one("#editor", TextArea)
@@ -1361,6 +1380,20 @@ class CrewtopApp(ManagerCore, App):
             self.say("Eco mode on: up to 3 workers, 4 automatic turns, a bloated agent restarts with the project notes."
                      if self.limits.eco else "Eco mode off.")
             self.refresh_ui()
+        elif head == "allow":
+            await self.allow(arg.strip().lstrip("@"))
+        elif head == "notify":
+            if arg == "test":
+                self.ring("crewtop", "Notifications work.")
+                self.say("Sent a test notification.")
+                return
+            if arg in ("on", "off"):
+                self.limits.notify = arg == "on"
+                self.limits.save()
+            elif arg:
+                self.say("Usage: /notify on|off|test")
+                return
+            self.say("Notifications on." if self.limits.notify else "Notifications off.")
         elif head == "open":
             p = (self.root / arg).resolve() if arg else None
             self.open_file(p) if p and p.is_file() else self.say("Usage: /open path/file.py")
@@ -1441,7 +1474,9 @@ class CrewtopApp(ManagerCore, App):
                 self.pending.setdefault(a.parent, set()).add(a.id)
             self.flush_reports(a.parent)
         if ev.kind == "result" and a.status == "waiting":
-            self.say(f"{a.name} is waiting for permission. To grant it: /mode {a.name} auto")
+            mode = NEXT_MODE[a.backend].get(a.permission_mode) if a.role != "manager" else None
+            self.say(f"{a.name} is waiting for permission. " + (f"F8 allows it ({mode}) and continues." if mode
+                     else f"See /mode {a.name} for the other modes."))
         if m:
             self.feed_upsert(m, self.who(a))
             if m["role"] == "tool" and m["name"] in EDIT_TOOLS:
@@ -2255,6 +2290,57 @@ class CrewtopApp(ManagerCore, App):
 
     def after_actions(self) -> None:
         self.refresh_ui()
+
+    async def allow(self, name: str = "") -> None:
+        """F8 / /allow: the user's one-key answer to a `waiting` agent."""
+        waiting = [a for a in self.agents if a.status == "waiting" and a.role != "manager"]
+        a = self.find(name) if name else (waiting[0] if waiting else None)
+        if a is None or a not in waiting:
+            self.say(f"No worker named {name} is waiting." if name else "No agent is waiting for permission.")
+            return
+        mode = NEXT_MODE[a.backend].get(a.permission_mode)
+        if not mode:
+            self.say(f"{a.name} is already in {a.permission_mode} mode; there is no safe step above it.")
+            return
+        await self.set_mode(f"{a.name} {mode}")
+        if ad := self.adapters.pop(a.id, None):  # a fresh one: the old process's late exit must not fail the next turn
+            if hasattr(ad, "proc"):
+                ad.proc = None
+        await self.submit(a, "Permission granted. Continue where you left off.")
+
+    def action_allow(self) -> None:
+        self.spawn(self.allow())
+
+    def check_notify(self, now: float | None = None) -> None:
+        """Ring when an agent starts waiting or fails, and when a run that took a while has gone quiet."""
+        now = time.monotonic() if now is None else now
+        seen = self._seen_status
+        fresh = [a for a in self.agents if a.status in ("waiting", "error") and seen.get(a.id) not in (None, a.status)]
+        self._seen_status = {a.id: a.status for a in self.agents}
+        if any(a.status == "working" or a.queue for a in self.agents):
+            self._busy_since, self._quiet_since = now if self._busy_since is None else self._busy_since, None
+        elif self._busy_since is not None:
+            self._quiet_since = now if self._quiet_since is None else self._quiet_since
+        title = body = ""
+        if fresh:
+            title = "crewtop needs you" if fresh[0].status == "waiting" else "crewtop: an agent failed"
+            body = f"{fresh[0].name} is waiting for permission" if fresh[0].status == "waiting" else fresh[0].name
+        # 3 quiet seconds: a manager's report turn starts right after its workers finish
+        if self._quiet_since is not None and now - self._quiet_since >= 3:
+            if not title and self._quiet_since - self._busy_since >= 10:
+                title, body = "crewtop: work finished", "All agents are idle."
+            self._busy_since = self._quiet_since = None
+        if title and self.limits.notify:
+            self.ring(title, body)
+
+    _seen_status: dict[str, str] = {}
+    _busy_since: float | None = None
+    _quiet_since: float | None = None
+
+    def ring(self, title: str, body: str) -> None:
+        self.bell()
+        if not self.demo:
+            toast(title, body)
 
     async def stop_agent(self, a: Agent) -> None:
         a.status, a.queue = "stopped", []

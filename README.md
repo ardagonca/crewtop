@@ -108,7 +108,9 @@ Kısayollar: `F1` yardım · `F2` yeni ajan · `F3` manager · `F4` dashboard ·
 
 Emir kutusunda `↑` / `↓` önceki emirleri getirir. Bilinmeyen bir `/komut` ajanlara gönderilmez; ajanın kendi komutuysa `@isim /komut` yaz.
 
-**İzin bekleyen ajan (`waiting`):** `/mode docs auto`, ardından `@docs devam et`. Aynı oturumdan sürer.
+**İzin bekleyen ajan (`waiting`):** `F8` (ya da `/allow isim`) izni bir basamak yükseltir ve ajanı kaldığı yerden devam ettirir. Sandbox'sız modlara hiç çıkmaz; elle seçmek için `/mode isim mod`.
+
+**Bildirim:** ajan izin beklediğinde, hata verdiğinde ya da uzun bir iş bittiğinde terminal zili çalar, Windows'ta bildirim çıkar. `/notify off` kapatır, `/notify test` dener.
 
 **Çıkış:** kaydedilmemiş dosya ya da çalışan ajan varsa ilk `Ctrl+Q` uyarır, ikincisi çıkar. Ajan durunca başlattığı komutlar da (sunucu, test) sonlanır.
 
