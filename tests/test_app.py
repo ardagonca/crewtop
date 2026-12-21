@@ -255,3 +255,33 @@ async def test_manager_unclosed_action_summary():
         widget.flush()
         assert "1 error" in widget.act.title and widget.act.collapsed
         assert not widget.md.display and "unclosed" in widget.raw.render().plain
+
+
+async def test_slash_menu_picks_and_exact_command_still_sends(tmp_path):
+    from crewtop.app import CrewtopApp
+    app = CrewtopApp(demo=True, store=tmp_path, web_port=None, scenario="none")
+    async with app.run_test(size=(150, 45)) as pilot:
+        box, menu = app.query_one("#msg"), app.query_one("#suggest")
+        box.focus()
+        await pilot.press("slash", "m")
+        await pilot.pause()
+        assert menu.display and menu.get_option_at_index(0).id == "/manager"
+        second = menu.get_option_at_index(1).id
+        await pilot.press("down", "enter")
+        await pilot.pause()
+        assert box.text == f"{second} " and not menu.display
+        box.clear()
+        await pilot.press("slash", "h", "e", "l", "p")
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+        assert box.text == "" and type(app.screen).__name__ == "HelpScreen"
+
+
+async def test_usage_graphs_are_off_until_f5(tmp_path):
+    from crewtop.app import CrewtopApp
+    app = CrewtopApp(demo=True, store=tmp_path, web_port=None)
+    async with app.run_test(size=(150, 45)) as pilot:
+        assert not app.query_one("#usage").display
+        await pilot.press("f5")
+        assert app.query_one("#usage").display

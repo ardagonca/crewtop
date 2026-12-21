@@ -6,6 +6,7 @@ import asyncio
 import difflib
 import json
 import os
+import shutil
 import re
 import subprocess
 import sys
@@ -31,6 +32,7 @@ try:  # optional: never a hard dependency
     import psutil
 except ImportError:
     psutil = None
+from textual.widgets.option_list import Option
 from textual.widgets import Button, Collapsible, DirectoryTree, Input, Label, Markdown, OptionList, Select, Static, TextArea
 from textual.widgets.text_area import Selection, TextAreaTheme
 
@@ -64,6 +66,12 @@ PLACEHOLDER = ("  ╭───────────────────�
                "  Ctrl+D  agent change (diff)\n\n  A file an agent writes opens here automatically.")
 COMMANDS = {"mode", "new", "stop", "resume", "clear", "help", "code", "manager", "manager-model", "compact", "rm", "open", "budget", "worktree"}
 CARD_H = 5  # 4 lines + blank
+# one line each for the "/" menu above the command box
+COMMAND_HELP = {
+    "manager": "manager oluştur", "new": "yeni ajan aç", "stop": "ajanı durdur", "resume": "kaldığı yerden devam ettir",
+    "rm": "ajanı listeden sil", "open": "dosya aç", "mode": "izin modunu değiştir", "manager-model": "manager modelini seç",
+    "compact": "ajanın bağlamını sıkıştır", "clear": "akışı temizle", "code": "ekran düzenini değiştir",
+    "budget": "token sınırı koy (500k / off)", "worktree": "her ajana ayrı git worktree (on / off)", "help": "yardım"}
 MAX_FILES = 5000
 GIT_COLORS = {"M": YELLOW, "A": GREEN, "U": GREEN, "D": RED, "R": CYAN}
 HELP = """\
@@ -105,7 +113,7 @@ COMMANDS (type in the box)
 F4 DASHBOARD (abtop style): context/quota (claude 5h·7d, gemini), tokens, projects, table of all agents,
   tool timeline of the selected agent. Select an agent: Alt+↑/↓ or click its row.
 F7 layout: normal → wide agents → editor only.
-Shortcuts: F1 help · F2 new agent · F3 manager · F4 dashboard · F6 web panel · F7 layout · Ctrl+Q quit
+Shortcuts: F1 help · F2 new agent · F3 manager · F4 dashboard · F5 token graphs · F6 web panel · F7 layout · Ctrl+Q quit
 Statuses: ● working  ● waiting (needs permission)  ● idle  ● error  ● stopped
 
 Esc closes this.
@@ -348,6 +356,45 @@ class MsgInput(CompletingArea):
         w = word[1:].lower()
         return next((n[len(w):] + " " for n in names if n.lower().startswith(w) and w), "")
 
+    def options(self, before: str) -> list[tuple[str, str]]:
+        """(word, description) rows for the menu: commands after "/", agents after "@"."""
+        head, _, word = before.rpartition(" ")
+        agents = [(a.name, f"{a.backend} · {a.status}") for a in self.app.agents]
+        if word.startswith("@") and all(w.startswith("@") for w in head.split()):
+            rows, mark = agents + [("all", "tüm ajanlar")], "@"
+        elif word.startswith("/") and (not head or head.startswith("@")):
+            rows, mark = list(COMMAND_HELP.items()) + [(n, "skill") for n in sorted(self.app.skills)], "/"
+        elif head in ("/stop", "/resume", "/rm") and word:
+            rows, mark = agents + [("done" if head == "/rm" else "all", "hepsi")], ""
+        else:
+            return []
+        typed = word[len(mark):].lower()
+        return [(mark + name, text) for name, text in rows if name.lower().startswith(typed)]
+
+    @property
+    def menu(self) -> OptionList:
+        return self.app.query_one("#suggest", OptionList)
+
+    def suggest(self) -> None:
+        row, col = self.cursor_location
+        rows = [] if self.text == self.quiet else self.options(self.document.get_line(row)[:col])
+        menu = self.menu
+        menu.clear_options()
+        menu.display = bool(rows)
+        for word, text in rows:
+            menu.add_option(Option(Text.assemble((f" {word:<20}", f"bold {ACCENT}"), (text, MUTED)), id=word))
+        if rows:
+            menu.highlighted = 0
+
+    def pick(self) -> None:
+        """Replace the word under the cursor with the highlighted row."""
+        menu = self.menu
+        word = menu.get_option_at_index(menu.highlighted or 0).id
+        row, col = self.cursor_location
+        start = self.document.get_line(row)[:col].rfind(" ") + 1
+        self.replace(word + " ", (row, start), (row, col))
+        menu.display = False
+
     class Send(Message):
         def __init__(self, text: str):
             super().__init__()
@@ -358,16 +405,36 @@ class MsgInput(CompletingArea):
         self.sent: list[str] = []
         self.at = 0  # position in sent; len(sent) = the new message
         self.draft = ""
+        self.quiet = None  # text recalled from history or dismissed with Esc: no menu for it
 
     def recall(self, step: int) -> None:
         if self.at == len(self.sent):
             self.draft = self.text
         self.at = max(0, min(len(self.sent), self.at + step))
-        self.load_text(self.sent[self.at] if self.at < len(self.sent) else self.draft)
+        self.quiet = self.sent[self.at] if self.at < len(self.sent) else self.draft
+        self.load_text(self.quiet)
+        self.menu.display = False
         self.move_cursor(self.document.end)
 
     async def _on_key(self, event: events.Key) -> None:
         row = self.cursor_location[0]
+        menu = self.menu
+        if menu.display and menu.option_count:
+            highlighted = menu.get_option_at_index(menu.highlighted or 0).id
+            typed = self.document.get_line(row)[:self.cursor_location[1]].rpartition(" ")[2]
+            complete = any(o.id == typed for o in menu.options)  # "/help" + Enter just runs it
+            if event.key in ("up", "down", "escape", "tab") or (event.key == "enter" and highlighted != typed and not complete):
+                event.stop()
+                event.prevent_default()
+                if event.key == "up":
+                    menu.action_cursor_up()
+                elif event.key == "down":
+                    menu.action_cursor_down()
+                elif event.key == "escape":
+                    self.quiet, menu.display = self.text, False
+                else:
+                    self.pick()
+                return
         if (event.key == "up" and row == 0 and self.at > 0) or \
                 (event.key == "down" and row == self.document.line_count - 1 and self.at < len(self.sent)):
             event.stop()
@@ -381,6 +448,7 @@ class MsgInput(CompletingArea):
                 self.at = len(self.sent)
                 self.post_message(self.Send(self.text.strip()))
                 self.clear()
+                menu.display = False
         elif event.key in ("shift+enter", "ctrl+j"):
             event.stop()
             event.prevent_default()
@@ -602,7 +670,7 @@ class FeedView(VerticalScroll):
         if r == "user":
             return Text.assemble(ts, ("you ", f"bold {CYAN}"), (f"→ {who[0]} " if who else "", MUTED), ("› ", f"bold {CYAN}"), (m["text"], CYAN))
         err = m["text"].startswith(ERROR_PREFIXES)
-        return Text.assemble(ts, tag, (f"! {m['text']}", RED if err else ORANGE))
+        return Text.assemble(ts, tag, (f"! {m['text']}", RED) if err else (m["text"], MUTED))
 
     def upsert(self, m: dict, who=None) -> None:
         at_end = self.scroll_y >= self.max_scroll_y - 2  # scrolled up → don't yank the view
@@ -849,7 +917,10 @@ class CrewtopApp(ManagerCore, App):
     #cardsbox {{ height: 45%; border: round {LINE}; border-title-color: {ACCENT}; background: ansi_default; }}
     #feed {{ height: 1fr; border: round {LINE}; border-title-color: {ACCENT}; padding: 0 1; background: ansi_default; }}
     #msg {{ height: auto; min-height: 3; max-height: 9; border: round {LINE}; border-title-color: {ACCENT}; background: ansi_default; }}
-    #usage {{ height: 8; }}
+    #usage {{ height: 8; display: none; }}
+    #usage.show {{ display: block; }}
+    #suggest {{ display: none; height: auto; max-height: 8; border: round {ACCENT}; background: ansi_default; padding: 0; }}
+    #suggest > .option-list--option-highlighted {{ background: #37373d; }}
     #graph {{ width: 1fr; border: round {LINE}; border-title-color: {ACCENT}; background: ansi_default; }}
     #breakdown {{ height: 100%; width: 44; border: round {LINE}; border-title-color: {ACCENT}; background: ansi_default; }}
     #all {{ height: 100%; width: 42; border: round {LINE}; border-title-color: {ACCENT}; background: ansi_default; }}
@@ -877,7 +948,7 @@ class CrewtopApp(ManagerCore, App):
     #msg:focus, #cardsbox:focus-within, #feed:focus-within {{ border: round {ACCENT}; }}
     .msg {{ height: auto; margin-bottom: 1; padding: 0 1; border-left: thick {MUTED}; }}
     .user {{ border-left: thick {ACCENT}; }}
-    .info {{ border-left: thick {ORANGE}; }}
+    .info {{ border-left: thick {LINE}; }}
     .error {{ border-left: thick {RED}; }}
     .assistant Markdown {{ padding: 0; margin: 0; background: ansi_default; }}
     .tool {{ border: none; border-left: thick {YELLOW}; padding: 0; color: {YELLOW}; background: ansi_default; }}
@@ -891,7 +962,7 @@ class CrewtopApp(ManagerCore, App):
     #hits {{ height: 16; background: ansi_default; }}
     TextArea .text-area--suggestion {{ color: {MUTED}; text-style: italic; }}
     /* small terminals (Windows Terminal opens at 120x30): give the room to the editor / session table */
-    .-short #usage, .-short #d-ctx {{ display: none; }}
+    .-short #usage.show, .-short #d-ctx {{ display: none; }}
     .-short .dlg {{ padding: 0 1; max-height: 100%; }}
     .-narrow #explorer {{ width: 24; }}
     .-narrow #side {{ width: 38; }}
@@ -901,7 +972,7 @@ class CrewtopApp(ManagerCore, App):
     """
     BINDINGS = [
         Binding("f1", "help", priority=True), Binding("f2", "new", priority=True), Binding("f3", "mgr", priority=True),
-        Binding("f6", "web", priority=True), Binding("f7", "layout", priority=True), Binding("f4", "dash", priority=True),
+        Binding("f5", "usage", priority=True), Binding("f6", "web", priority=True), Binding("f7", "layout", priority=True), Binding("f4", "dash", priority=True),
         Binding("alt+up", "sel(-1)", priority=True), Binding("alt+down", "sel(1)", priority=True),
         Binding("ctrl+s", "save", priority=True),
         Binding("ctrl+p", "quick_open", priority=True), Binding("ctrl+f", "find", priority=True),
@@ -1023,10 +1094,8 @@ class CrewtopApp(ManagerCore, App):
     def compose(self) -> ComposeResult:
         yield Static(id="top")
         with Horizontal(id="toolbar"):
-            for i, label, var in (("new", "＋ Agent F2", "success"), ("mgr", "♛ Manager F3", "warning"),
-                                  ("quick_open", "⌕ Open ^P", "primary"), ("diff", "± Diff ^D", "default"),
-                                  ("reload", "⟳ Reload ^R", "default"), ("stop", "■ Stop", "error"), ("rm", "✕ Remove", "error"), ("dash", "▦ Dashboard F4", "primary"), ("layout", "▥ Layout F7", "default"), ("save", "▤ Save ^S", "default"),
-                                  ("help", "? Help F1", "default")):
+            for i, label, var in (("new", "＋ Agent F2", "success"), ("mgr", "♛ Manager F3", "warning"), ("stop", "■ Stop", "error"),
+                                  ("rm", "✕ Remove", "error"), ("dash", "▦ Dashboard F4", "primary"), ("help", "? Help F1", "default")):
                 yield TB(label, id=f"b-{i}", variant=var, compact=True)
         with Horizontal(id="main"):
             with Vertical(id="dash"):
@@ -1059,6 +1128,7 @@ class CrewtopApp(ManagerCore, App):
                     yield Cards(id="cards")
                 yield FeedView(id="feed")
             yield OfficeView(id="office")
+        yield OptionList(id="suggest")
         yield MsgInput(id="msg", soft_wrap=True)
         with Horizontal(id="usage"):
             yield Static(id="graph")
@@ -1474,7 +1544,16 @@ class CrewtopApp(ManagerCore, App):
         self.editor.border_title = Content(f"{self.file.name if self.file else 'editor'}{' ●' if self.dirty else ''}")
         self.refresh_status()
 
+    def on_option_list_option_selected(self, e: OptionList.OptionSelected) -> None:
+        if e.option_list.id == "suggest":  # mouse click on a row
+            box = self.query_one("#msg", MsgInput)
+            e.option_list.highlighted = e.option_index
+            box.pick()
+            box.focus()
+
     def on_text_area_changed(self, e: TextArea.Changed) -> None:
+        if e.text_area.id == "msg" and not self._closing:
+            e.text_area.suggest()
         if e.text_area.id == "editor" and not self._closing:
             self.show_tabs()
 
@@ -1626,6 +1705,11 @@ class CrewtopApp(ManagerCore, App):
     def shown(self) -> list[Agent]:
         return [a for a in self.agents if self.show_stopped or a.status != "stopped"]
 
+    def action_usage(self) -> None:
+        """F5: show or hide the token graphs."""
+        self.query_one("#usage").toggle_class("show")
+        self.call_after_refresh(self.refresh_ui)
+
     def action_toggle_stopped(self) -> None:
         self.show_stopped = not self.show_stopped
         self.say("stopped agents " + ("shown" if self.show_stopped else "hidden"))
@@ -1737,7 +1821,25 @@ class CrewtopApp(ManagerCore, App):
             last.truncate(w + 2)  # a wrapped line would break the click → card mapping
             t += last
             t.append("\n\n")
-        self.query_one("#cards", Static).update(t if t.plain else Text("no agents — F3 manager · F2 agent", style=MUTED))
+        self.query_one("#cards", Static).update(t if t.plain else self.welcome())
+
+    def welcome(self) -> Text:
+        """Shown instead of the cards while there is no agent to show."""
+        if self.agents:
+            return Text("Aktif ajan yok. Eskileri görmek için h.", style=MUTED)
+        t = Text()
+        t.append("✻ Başlamak için\n\n", style=f"bold {ACCENT}")
+        for key, what in (("F3", "manager oluştur, işi o dağıtsın"), ("❯", "alttaki kutuya işi yaz, Enter"),
+                          ("F2", "ya da tek bir ajan aç"), ("/", "komutları gör"), ("F1", "yardım")):
+            t.append(f"  {key:<4}", style=f"bold {ACCENT}")
+            t.append(what + "\n")
+        if not self.demo:
+            have = {name for name in ("claude", "agy", "codex") if shutil.which(name)}
+            missing = ("Hiçbir ajan aracı yüklü değil." if not have else
+                       "Manager için Antigravity ya da Codex gerek." if not have & {"agy", "codex"} else "")
+            if missing:
+                t.append(f"\n  ! {missing}\n    Çıkıp 'crewtop setup' çalıştır.", style=YELLOW)
+        return t
 
     def net_line(self) -> str:
         """'Net ↓ X ↑ Y (↓ rate)' since start (psutil, if installed), else estimated agent I/O bytes."""
