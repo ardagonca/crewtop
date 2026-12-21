@@ -4,11 +4,19 @@ Sign-in is always done by each CLI itself; crewtop never sees or stores credenti
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import subprocess
 from dataclasses import dataclass
-from typing import Callable
+
+from rich.text import Text
+from textual import work
+from textual.app import App, ComposeResult
+from textual.containers import Vertical, VerticalScroll
+from textual.screen import ModalScreen
+from textual.widgets import OptionList, Static
+from textual.widgets.option_list import Option
 
 
 @dataclass(frozen=True)
@@ -60,42 +68,228 @@ def check(which=shutil.which, run=subprocess.run) -> list[tuple[Tool, str | None
     return rows
 
 
-def show(rows, say: Callable[[str], None] = print) -> None:
-    say("\ncrewtop kurulum\n" + "-" * 60)
-    for n, (tool, exe, ok) in enumerate(rows, 1):
-        if not exe:
-            state = "KURULU DEĞİL"
+BANNER = (
+    " ██████╗██████╗ ███████╗██╗    ██╗████████╗ ██████╗ ██████╗ ",
+    "██╔════╝██╔══██╗██╔════╝██║    ██║╚══██╔══╝██╔═══██╗██╔══██╗",
+    "██║     ██████╔╝█████╗  ██║ █╗ ██║   ██║   ██║   ██║██████╔╝",
+    "██║     ██╔══██╗██╔══╝  ██║███╗██║   ██║   ██║   ██║██╔═══╝ ",
+    "╚██████╗██║  ██║███████╗╚███╔███╔╝   ██║   ╚██████╔╝██║     ",
+    " ╚═════╝╚═╝  ╚═╝╚══════╝ ╚══╝╚══╝    ╚═╝    ╚═════╝ ╚═╝     ",
+)
+ACCENT, SHINE, OK, WARN, BAD = "#e08a5f", "#ffd9c2", "#7ec884", "#e5c07b", "#e06c75"
+SPINNER = "·✢✳✶✻✽✻✶✳✢"
+
+
+def banner(tick: int) -> Text:
+    """The logo types itself in from the left, then a soft highlight sweeps across it now and then."""
+    width, shown = len(BANNER[0]), min(len(BANNER[0]), tick * 4)
+    glint = tick % 60 * 3 - 12
+    text = Text(no_wrap=True, overflow="crop")
+    for row, line in enumerate(BANNER):
+        for col, ch in enumerate(line):
+            lit = shown == width and 0 <= col + row - glint < 6
+            text.append(ch if col < shown else " ", style=SHINE if lit else ACCENT)
+        if row < len(BANNER) - 1:
+            text.append("\n")
+    return text
+
+
+def status(tool: Tool, exe: str | None, ok: bool | None, frame: int | None = None) -> Text:
+    """One line of the checklist; `frame` set means the check is still running."""
+    text = Text(no_wrap=True, overflow="ellipsis")
+    if frame is not None:
+        text.append(f"  {SPINNER[frame % len(SPINNER)]} ", style=ACCENT)
+        text.append(f"{tool.label:<14}")
+        text.append("kontrol ediliyor…", style="dim")
+        return text
+    if not exe:
+        mark, style, state = "✗", BAD, "yüklü değil"
+    elif ok is False:
+        mark, style, state = "!", WARN, "yüklü, giriş yapılmamış"
+    elif ok:
+        mark, style, state = "✓", OK, "hazır"
+    else:
+        mark, style, state = "✓", OK, "yüklü"
+    text.append(f"  {mark} ", style=f"bold {style}")
+    text.append(f"{tool.label:<14}")
+    text.append(f"{state:<26}", style=style)
+    text.append(tool.role, style="dim")
+    return text
+
+
+def action(tool: Tool, exe: str | None, ok: bool | None) -> str:
+    if not exe:
+        return f"{tool.label} yükle"
+    return f"{tool.label} hesabını değiştir" if ok else f"{tool.label} ile giriş yap"
+
+
+class Menu(OptionList):
+    """Numbered list with a ❯ pointer; number keys choose directly."""
+
+    def __init__(self, items: list[tuple[str, str]], **kw):
+        self.items = list(items)
+        super().__init__(*[Option(label, id=key) for key, label in self.items], **kw)
+
+    def on_mount(self) -> None:
+        self.highlighted = 0
+        self.redraw()
+
+    def redraw(self) -> None:
+        for n, (key, label) in enumerate(self.items):
+            here = n == self.highlighted
+            row = Text(no_wrap=True)
+            row.append(" ❯ " if here else "   ", style=f"bold {ACCENT}")
+            row.append(f"{n + 1}. ", style="dim")
+            row.append(label, style=f"bold {ACCENT}" if here else "")
+            self.replace_option_prompt(key, row)
+
+    def relabel(self, key: str, label: str) -> None:
+        self.items = [(k, label if k == key else old) for k, old in self.items]
+        self.redraw()
+
+    def on_option_list_option_highlighted(self) -> None:
+        self.redraw()
+
+    def on_key(self, event) -> None:
+        if event.character and event.character.isdigit() and 0 < int(event.character) <= len(self.items):
+            event.stop()
+            self.highlighted = int(event.character) - 1
+            self.action_select()
+
+
+class ConfirmInstall(ModalScreen[bool]):
+    BINDINGS = [("escape", "dismiss(False)", "Vazgeç")]
+
+    def __init__(self, tool: Tool):
+        super().__init__()
+        self.tool = tool
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="box"):
+            yield Static(Text(f"{self.tool.label} yüklensin mi?", style=f"bold {ACCENT}"))
+            yield Static("\nÇalıştırılacak resmi komut:\n")
+            yield Static(Text(f"  {self.tool.install}"), id="cmd")
+            yield Static("")
+            yield Menu([("no", "Hayır, geri dön"), ("yes", "Evet, yükle")], id="confirm")
+            yield Static(Text("\nEsc ile vazgeç", style="dim"))
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        event.stop()
+        self.dismiss(event.option.id == "yes")
+
+
+class SetupApp(App[str]):
+    CSS = f"""
+    Screen {{ background: #141414; color: #d4d4d4; }}
+    #page {{ height: 1fr; padding: 1 2; }}
+    #welcome {{ width: 44; border: round {ACCENT}; padding: 0 1; }}
+    #logo {{ width: 62; height: 6; margin: 1 0; }}
+    #checks {{ height: 3; }}
+    #ask {{ margin-top: 1; }}
+    Menu, Menu:focus {{ height: auto; border: none; padding: 0; margin: 0; background: transparent; }}
+    Menu > .option-list--option-highlighted, Menu:focus > .option-list--option-highlighted
+        {{ background: transparent; }}
+    #keys {{ margin-top: 1; color: #777777; }}
+    ConfirmInstall {{ background: #141414; padding: 1 2; }}
+    #box {{ height: auto; border: round {ACCENT}; padding: 1 2; }}
+    """
+    BINDINGS = [("r", "recheck", "Yenile"), ("q,escape", "quit", "Çıkış")]
+
+    def __init__(self, which=shutil.which, run=subprocess.run):
+        super().__init__()
+        self.which, self.runner = which, run
+        self.rows: list = []
+        self.tick = 0
+
+    def compose(self) -> ComposeResult:
+        with VerticalScroll(id="page", can_focus=False):
+            yield Static(Text.assemble(("✻ ", ACCENT), ("crewtop'a hoş geldin!", "bold")), id="welcome")
+            yield Static(banner(0), id="logo")
+            yield Static(id="checks")
+            yield Static(id="ask")
+            yield Menu([(t.key, t.label) for t in TOOLS]
+                       + [("start", "crewtop'u başlat"), ("quit", "Çıkış")], id="menu")
+            yield Static("↑↓ veya 1-5 ile seç · Enter onayla · r yenile · q çık", id="keys")
+
+    def on_mount(self) -> None:
+        self.query_one("#menu", Menu).focus()
+        self.set_interval(0.1, self.animate_frame)
+        self.action_recheck()
+
+    def animate_frame(self) -> None:
+        self.tick += 1
+        if len(self.screen_stack) > 1:
+            return
+        self.query_one("#logo", Static).update(banner(self.tick))
+        if not self.rows:
+            self.draw_checks()
+
+    def draw_checks(self) -> None:
+        rows = self.rows or [(tool, None, None) for tool in TOOLS]
+        frame = None if self.rows else self.tick
+        self.query_one("#checks", Static).update(
+            Text("\n").join(status(*row, frame) for row in rows))
+
+    def action_recheck(self) -> None:
+        self.rows = []
+        self.draw_checks()
+        self.query_one("#ask", Static).update(Text("Kurulumun kontrol ediliyor…", style="dim"))
+        self.check_tools()
+
+    @work(thread=True, exclusive=True)
+    def check_tools(self) -> None:
+        rows = check(self.which, self.runner)
+        self.call_from_thread(self.show_rows, rows)
+
+    def show_rows(self, rows: list) -> None:
+        self.rows = rows
+        self.draw_checks()
+        menu = self.query_one("#menu", Menu)
+        for row in rows:
+            menu.relabel(row[0].key, action(*row))
+        found = {tool.key for tool, exe, _ in rows if exe}
+        if not found:
+            ask, style = "Henüz bir ajan yüklü değil. Hangisini kurmak istersin?", WARN
+        elif not found & {"agy", "codex"}:
+            ask, style = "Manager için Antigravity ya da Codex de lazım. Ne yapalım?", WARN
         else:
-            state = {True: "hazır", False: "kurulu, giriş yapılmamış", None: "kurulu (giriş durumu bilinmiyor)"}[ok]
-        say(f" {n}) {tool.label:<12} {state:<34} {tool.role}")
-    say("-" * 60)
-    found = {tool.key for tool, exe, _ in rows if exe}
-    if not found:
-        say("Henüz hiçbiri kurulu değil. En az birini kur.")
-    elif not found & {"agy", "codex"}:
-        say("Alt ajanlar hazır. Manager için Antigravity ya da Codex de lazım.")
+            ask, style = "Her şey hazır. Ne yapmak istersin?", "bold"
+        self.query_one("#ask", Static).update(Text(ask, style=style))
 
-
-def main(which=shutil.which, run=subprocess.run, ask: Callable[[str], str] = input,
-         say: Callable[[str], None] = print) -> int:
-    try:
-        while True:
-            rows = check(which, run)
-            show(rows, say)
-            choice = ask("\nNumara seç (kur / giriş yap), Enter = yenile, q = çık: ").strip().lower()
-            if choice == "q":
-                return 0
-            if choice not in [str(n) for n in range(1, len(rows) + 1)]:
-                continue
-            tool, exe, _ = rows[int(choice) - 1]
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        key = event.option.id
+        if key == "start":
+            self.exit("start")
+        elif key == "quit":
+            self.exit()
+        elif self.rows:  # ignore Enter while the check is still running
+            tool, exe, _ = next(row for row in self.rows if row[0].key == key)
             if exe:
-                say(f"\n{tool.label} kendi giriş ekranını açıyor. Bitince çık, buraya dönersin.")
-                run([exe, *tool.login])
-                continue
-            say(f"\n{tool.label} kurmak için resmi komut:\n\n  {tool.install}\n")
-            if ask("Şimdi çalıştırayım mı? [e/H]: ").strip().lower() == "e":
-                run(tool.install, shell=True)
-                say("\nKurulum bittiyse ve hâlâ 'KURULU DEĞİL' görünüyorsa bu pencereyi kapatıp yeniden aç (PATH yenilensin).")
-    except (KeyboardInterrupt, EOFError):
-        say("")
-        return 0
+                self.in_terminal(f"{tool.label} giriş ekranı açılıyor. Bitince araçtan çık.", [exe, *tool.login])
+            else:
+                self.push_screen(ConfirmInstall(tool), lambda yes: yes and self.in_terminal(
+                    f"{tool.label} yükleniyor…", tool.install, shell=True,
+                    after="Hâlâ 'kurulu değil' görünürse pencereyi kapatıp yeniden aç."))
+
+    def terminal(self):
+        """Hand the real terminal to another program for a while."""
+        return contextlib.nullcontext() if self.is_headless else self.suspend()
+
+    def in_terminal(self, title: str, cmd, after: str = "", **kw) -> None:
+        with self.terminal():
+            if not self.is_headless:
+                print(f"\n\033[1;36m{title}\033[0m\n")
+            try:
+                self.runner(cmd, **kw)
+            except (OSError, KeyboardInterrupt) as error:
+                if not self.is_headless:
+                    print(f"\n{error}")
+            if not self.is_headless:
+                with contextlib.suppress(EOFError, KeyboardInterrupt):
+                    input(f"\n{after}\ncrewtop kurulumuna dönmek için Enter… ")
+        self.action_recheck()
+
+
+def main(which=shutil.which, run=subprocess.run) -> str | None:
+    """Returns "start" when the user chose to open crewtop."""
+    return SetupApp(which, run).run()

@@ -2100,7 +2100,10 @@ def main() -> None:
     args = p.parse_args()
     if args.command == "setup":
         from . import setup_wizard
-        sys.exit(setup_wizard.main())
+        if setup_wizard.main() != "start":
+            return
+        sys.argv.remove("setup")
+        args.command = None
     if args.web:
         try:
             from .web.server import serve
