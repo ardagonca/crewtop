@@ -308,3 +308,16 @@ async def test_menu_offers_what_can_follow_a_command(tmp_path, monkeypatch):
         await pilot.press("enter")
         await pilot.pause()
         assert box.text == "/manager-model " and box.menu.display
+
+
+def test_codex_models_come_from_config_and_cache(tmp_path, monkeypatch):
+    from crewtop.app import codex_models
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    assert codex_models() == []
+    (tmp_path / "config.toml").write_text('model = "b"\n', encoding="utf-8")
+    (tmp_path / "models_cache.json").write_text(
+        '{"models":[{"slug":"c","visibility":"list","priority":2},{"slug":"x","visibility":"hide","priority":0},'
+        '{"slug":"a","visibility":"list","priority":1},{"slug":"b","visibility":"list","priority":3}]}', encoding="utf-8")
+    assert codex_models() == ["b", "a", "c"]
+    (tmp_path / "models_cache.json").write_text("[]", encoding="utf-8")
+    assert codex_models() == ["b"]

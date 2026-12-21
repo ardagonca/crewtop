@@ -276,12 +276,21 @@ def fuzzy(q: str, s: str) -> float | None:
 
 
 def codex_models() -> list[str]:
-    """The model set in ~/.codex/config.toml; the Codex CLI has no command that lists models."""
+    """Models your Codex account can use. The CLI has no list command, so read the catalog it caches
+    (models_cache.json, undocumented) and put the model from config.toml first; either may be missing."""
+    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    names = []
     try:
-        model = tomllib.loads((Path.home() / ".codex" / "config.toml").read_text(encoding="utf-8")).get("model")
+        names.append(tomllib.loads((home / "config.toml").read_text(encoding="utf-8")).get("model"))
     except (OSError, ValueError):
-        return []
-    return [model] if isinstance(model, str) and model and " " not in model else []
+        pass
+    try:
+        models = json.loads((home / "models_cache.json").read_text(encoding="utf-8"))["models"]
+        listed = [m for m in models if isinstance(m, dict) and m.get("visibility") == "list"]
+        names += [m.get("slug") for m in sorted(listed, key=lambda m: m["priority"] if isinstance(m.get("priority"), int) else 999)]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return list(dict.fromkeys(n for n in names if isinstance(n, str) and n and " " not in n))
 
 
 def list_files(root: Path, limit: int = MAX_FILES) -> list[Path]:
@@ -395,7 +404,7 @@ class MsgInput(CompletingArea):
         if cmd == "manager-model":
             policy = app.manager_policy
             if given == ["codex"]:
-                return [(m, "from your Codex config") for m in codex_models()]
+                return [(m, "current" if (policy.backend, policy.model) == ("codex", m) else "Codex") for m in codex_models()]
             if given not in ([], ["agy"]):
                 return []
             names = list(dict.fromkeys([DEFAULT_MODEL, *app.agy_list()]))
