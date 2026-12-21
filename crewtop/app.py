@@ -70,7 +70,7 @@ CARD_H = 5  # 4 lines + blank
 COMMAND_HELP = {
     "manager": "manager oluştur", "new": "yeni ajan aç", "stop": "ajanı durdur", "resume": "kaldığı yerden devam ettir",
     "rm": "ajanı listeden sil", "open": "dosya aç", "mode": "izin modunu değiştir", "manager-model": "manager modelini seç",
-    "compact": "ajanın bağlamını sıkıştır", "clear": "akışı temizle", "code": "ekran düzenini değiştir",
+    "compact": "manager bağlamını sıkıştır", "clear": "akışı temizle", "code": "ekran düzenini değiştir",
     "budget": "token sınırı koy (500k / off)", "worktree": "her ajana ayrı git worktree (on / off)", "help": "yardım"}
 MAX_FILES = 5000
 GIT_COLORS = {"M": YELLOW, "A": GREEN, "U": GREEN, "D": RED, "R": CYAN}
@@ -648,6 +648,7 @@ class FeedView(VerticalScroll):
     def on_mount(self) -> None:
         self.widgets: dict[int, object] = {}
         self.order: list[int] = []
+        self.anchor()  # stays at the bottom as content grows (also late Markdown renders) until the user scrolls up
 
     def _make(self, m: dict, who):
         if m["role"] == "tool":
@@ -673,7 +674,6 @@ class FeedView(VerticalScroll):
         return Text.assemble(ts, tag, (f"! {m['text']}", RED) if err else (m["text"], MUTED))
 
     def upsert(self, m: dict, who=None) -> None:
-        at_end = self.scroll_y >= self.max_scroll_y - 2  # scrolled up → don't yank the view
         w = self.widgets.get(id(m))
         if w is None:
             w = self._make(m, who)
@@ -690,8 +690,9 @@ class FeedView(VerticalScroll):
             w.set_text(m["text"])  # only this last widget is touched while streaming
         else:
             w.update(self._text(m, who))
-        if at_end:
-            self.call_after_refresh(self.scroll_end, animate=False)
+        if m["role"] == "user" and m is not getattr(self, "_jumped", None):  # your own command: back to the bottom
+            self._jumped = m
+            self.anchor()
 
     def finish(self, m: dict) -> None:
         """The turn ended: an action block still open is now an error."""
