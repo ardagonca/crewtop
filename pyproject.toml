@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "crewtop"
+version = "0.1.0"
+description = "btop-style TUI to watch and talk to Claude Code agents"
+requires-python = ">=3.11"
+dependencies = ["textual[syntax]>=0.80"]
+
+[project.optional-dependencies]
+web = ["textual-serve", "aiohttp"]
+test = ["pytest", "pytest-asyncio"]
+
+[project.scripts]
+crewtop = "crewtop.app:main"
+
+[tool.setuptools]
+packages = ["crewtop", "crewtop.web"]
+
+[tool.setuptools.package-data]
+"crewtop.web" = ["static/*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
