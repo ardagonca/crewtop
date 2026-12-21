@@ -1,175 +1,171 @@
 <p align="center"><img src="docs/logo.svg" alt="crewtop mascot" width="330"></p>
 
-# crewtop
+<h1 align="center">crewtop</h1>
 
-Claude Code ajanlarını canlı izleyebildiğin ve içinden onlara mesaj yazabildiğin btop görünümlü bir TUI. Python 3.11+ ve Textual; tmux/pty/WSL gerekmez.
+<p align="center">Run Claude Code, Antigravity and Codex CLI agents as one team, from your terminal.</p>
 
-![crewtop opening](docs/splash.gif)
+![crewtop opening animation](docs/splash.gif)
 
-## Ekran görüntüleri
+crewtop is a terminal app for working with several coding agents at once. You type a task, a manager agent splits it up, worker agents do the jobs, and you watch everything in one screen next to a built-in code editor. It is written in Python with [Textual](https://textual.textualize.io/) and needs no tmux or WSL.
 
-![crewtop](docs/main.png)
+![crewtop main screen](docs/main.png)
 
-| Komut menüsü | Kurulum ekranı |
-|---|---|
-| ![commands](docs/commands.png) | ![setup](docs/setup.png) |
+## Features
 
-## Kurulum
+- **Manager and workers:** an Antigravity or Codex manager plans, starts workers and collects one combined report
+- **One command box:** talk to a single agent, several agents, or all of them
+- **Live view:** replies, tool calls, status, context usage and tokens for every agent
+- **Built-in editor:** VS Code style explorer and tabs, syntax highlighting, quick open, git status and agent diffs
+- **Token controls:** budget limit and an eco mode
+- **Safety:** separate git worktrees (optional) and step-by-step permission approval
+- **Notifications:** a sound and a Windows notification when the crew needs you
+- **Guided setup:** checks, installs and signs in to each CLI
+- **Extras:** dashboard, reusable skills, resumable sessions and an optional web panel
 
+## Requirements
+
+- Python 3.11 or newer
+- At least one agent CLI: Claude Code (`claude`), Antigravity (`agy`) or Codex (`codex`)
+- The manager needs Antigravity or Codex
+
+## Installation
+
+```bash
+git clone https://github.com/ardagonca/crewtop.git
+cd crewtop
+python -m venv .venv
 ```
+
+Activate the environment (`.venv\Scripts\Activate.ps1` on Windows PowerShell, `source .venv/bin/activate` on Linux and macOS), then:
+
+```bash
 pip install -e .
-crewtop setup      # ilk kurulum: claude / agy / codex kontrolü, kurulum ve giriş
-crewtop            # gerçek ajanlar (claude PATH'te olmalı)
-crewtop --demo     # sahte ajanlar, claude çağrılmaz, hiçbir şey kaydedilmez
+crewtop setup     # check the CLIs, install and sign in
+crewtop           # start
 ```
 
-Test için: `pip install -e ".[test]"` sonra `pytest`.
+To look around without any CLI, run `crewtop --demo`. Demo agents are fake and nothing is saved. Use `--no-splash` to skip the opening animation.
 
-## Manager + alt ajanlar
+## Using crewtop
 
-`F3` ya da `/manager` ile bir **manager** oluştur: agy (varsayılan) ya da codex ile çalışır, Claude manager olamaz. Kısıtlı tool'larla açılır, kod okumaz/yazmaz; sadece planlar, ajanları başlatır ve sonucu sana özetler. Sen **düz bir mesaj** yazarsın, işi alt ajanlara o dağıtır:
+Write in the box at the bottom and press Enter. `Shift+Enter` or `Ctrl+J` adds a new line.
 
-```
-auth modülünü refactor et ve parser için test yaz      → manager'a gider
-```
-
-Manager, cevabının içine bir ```` ```crewtop ```` JSON bloğu koyar; crewtop bloğu çalıştırır:
-
-```json
-[{"do":"spawn","name":"refactor","backend":"claude","model":"haiku","task":"..."},
- {"do":"spawn","name":"tests","backend":"agy","model":"gemini-helium-low","task":"..."},
- {"do":"send","to":"refactor","text":"..."}, {"do":"stop","name":"tests"}]
+```text
+refactor the auth module and add tests     goes to the manager (without one, to everyone)
+@api fix the failing test                  goes to that agent
+@docs @tests update the README             goes to both
+@all report your status                    goes to everyone
 ```
 
-Token'ı optimize eden kurallar (manager'ın prompt'unda ve crewtop'un kodunda):
+Typing `/` or `@` opens a list of suggestions, including the values a command accepts.
 
-- Manager'a `agy models` listesi verilir; **en ucuz yeterli modeli** seçmesi söylenir (önce agy, sonra codex; Claude yalnızca sen istersen).
-- **Alt ajanlarda opus yasak**, sandbox'sız modlar (`bypass`, codex `full-auto`) yok (otomatik `acceptEdits` / `auto` / `workspace-write`'a düşer), en fazla 6 alt ajan, klasör manager'ın klasörünün dışına çıkamaz.
-- Boştaki ajanı `send` ile yeniden kullanması, görevleri kısa ve kendi içinde tam yazması, bağımsız işleri paralel çalıştırması istenir.
-- **Tek toplu rapor:** alt ajanlar bitince manager'a *bir* `[crewtop raporu]` gider (her ajanın cevabı + token/maliyet + genel toplam). Her ajan için ayrı manager turu harcanmaz.
-- Sen yazmadan en fazla 12 otomatik manager turu (hata bildirimleri dahil); sonra durur ve seni bekler.
-- Claude alt ajanları `--strict-mcp-config` ile açılır: MCP tool'ların yüklenmez (turlar yaklaşık 10x ucuz). Kendi oluşturduğun düz ajanlar bundan etkilenmez.
+![command menu](docs/commands.png)
 
-## Sınırlar: token tavanı ve worktree
+### Commands
 
-- `/budget 500k` (ya da `2m`, `off`): crewtop açıldığından beri harcanan toplam token (cache okumaları dahil) bu sayıya ulaşınca **otomatik** manager işleri durur. Çalışmakta olan ajanlar kesilmez, senin yazdığın mesajlar gider.
-- `/eco on|off`: az token harcar. En fazla 3 alt ajan ve 4 otomatik tur; manager %20'de sıkışır; context'i büyüyen alt ajan, önceki ajanların bıraktığı kısa proje notuyla temiz oturumda başlar (`~/.crewtop/notes/`). Raporlar kısalır.
-- `/worktree on`: manager'ın açtığı her yeni alt ajan kendi `git worktree`'sinde ve `crewtop/...` branch'inde çalışır (`~/.crewtop/worktrees/`). Commit'lenmemiş değişikliklerin orada **görünmez**; sonuçları kendin inceleyip birleştirirsin, hiçbir şey otomatik silinmez.
-- Bu ayarlar `~/.crewtop/limits.json` içinde saklanır. Aynı dosyada `"context_windows": {"gemini": 1000000}` ile context penceresini (varsayılan 200k) model bazında değiştirebilirsin; otomatik compact yüzdesi buna göre hesaplanır.
-
-Alt ajanlar kartlarda `↳manager` etiketiyle görünür, manager `♛` ile. `/rm done` biten alt ajanları listeden siler.
-
-## Kullanım: tek emir kutusu, hepsi ekranda
-
-Ajan seçmezsin. Alttaki **tek kutuya** emir yazarsın, Enter gönderir (Shift+Enter / Ctrl+J yeni satır):
-
-```
-@api-refactor testleri düzelt        → sadece o ajana
-@docs @test-writer README'yi bitir   → birden fazla ajana
-hepiniz durumu raporlayın            → @ yok: manager varsa ona, yoksa HERKESE
-@all durumu raporlayın               → hepsine
-```
-
-`@isim` baştan yazılan bir önek de yeter (`@api` → `api-refactor`, tek eşleşme varsa). Bir karta tıklarsan kutuya `@isim ` yazılır.
-
-Ekran (Tokyo Night temalı, VS Code düzeni):
-
-- **Sol, `explorer`:** dosya ağacı. Git durumu (`M` değişti, `U` yeni, `D` silindi) ve bir ajanın yazdığı dosyalarda `✎`.
-- **Orta, editör:** sekmeli (tıkla, `×` kapatır), satır numaralı, syntax highlight'lı (`vscode_dark`), breadcrumb'lı.
-- **Sağ üst, `agents`:** her ajan için kart: durum, backend/model, **görev**, **şimdi** (çalışan tool ya da yazdığı son metin), ctx çubuğu, token, maliyet, sparkline, sıradaki mesaj sayısı.
-- **Sağ alt, canlı akış:** tüm ajanların yazdıkları ve tool çağrıları (`[isim]` etiketli, tool'lar tıklayınca açılır).
-- **Alt (btop esinli):** toplam output tok/s grafiği, token kırılımı, ajan başına token.
-- **Durum çubuğu (VS Code gibi):** ajan sayısı, imleç satır/sütun, dil, kaydedilmedi işareti, "✎ ajan düzenledi".
-
-## Editör
-
-| Tuş | İşlev |
+| Command | What it does |
 |---|---|
-| `Ctrl+P` | hızlı dosya aç (fuzzy) |
-| `Ctrl+F` | dosyada bul (Enter: sonraki, sona gelince başa sarar) |
-| `Ctrl+G` | satıra git |
-| `Ctrl+S` | kaydet |
-| `Ctrl+W` | sekmeyi kapat (kaydedilmemişse ilk basış uyarır, ikincisi kapatır) |
-| `Ctrl+B` | explorer aç/kapat |
-| `Ctrl+D` | ajanın son değişikliğinin diff'i (önce / sonra) |
-| `Tab` / `→` | soluk görünen tamamlama önerisini kabul et (dosyadaki kelimelerden) |
-| `Enter` | yeni satır; girintiyi korur, `:` `{` `[` `(` sonrası bir seviye artırır |
-| `F7` | düzen: normal → ajanlar geniş → sadece editör |
+| `/manager` | create the manager |
+| `/manager-model` | choose the manager's backend and model |
+| `/new` | open a new agent |
+| `/stop`, `/resume`, `/rm` | stop, continue or remove agents |
+| `/allow [name]` | give a waiting agent one step more permission and continue |
+| `/mode name mode` | set an agent's permission mode |
+| `/budget 500k\|off` | pause automatic manager work after this many tokens |
+| `/eco on\|off` | use fewer tokens |
+| `/worktree on\|off` | give each new worker its own git worktree |
+| `/notify on\|off\|test` | notifications |
+| `/compact` | compact the manager's context |
+| `/open path`, `/clear`, `/code`, `/help` | open a file, clear the feed, change layout, help |
 
-Bir ajan dosya yazınca (`claude`: `Write`/`Edit`/`MultiEdit`, `agy`: `write_file` ...) tool çalışmadan önce dosyanın anlık görüntüsü alınır, sonra dosya sekmede açılır, sekmede `✎ isim` görünür ve `Ctrl+D` önce/sonra farkını gösterir. O dosyada **kaydedilmemiş bir şey yazıyorsan ajan senin yazdığını ezmez**, uyarı verir.
+### Keyboard shortcuts
 
-Kaydederken dosyanın satır sonu (LF/CRLF) korunur. Dosya sen açtıktan sonra diskte değiştiyse ilk `Ctrl+S` uyarır, ikincisi üzerine yazar. Açık dosya dışarıda değişirse (shell, git) ve sende kaydedilmemiş bir şey yoksa kendiliğinden yenilenir.
+| Key | Action | Key | Action |
+|---|---|---|---|
+| `F1` | help | `Ctrl+P` | quick open |
+| `F2` | new agent | `Ctrl+F` | find in file |
+| `F3` | manager | `Ctrl+G` | go to line |
+| `F4` | dashboard | `Ctrl+S` | save |
+| `F5` | token graphs | `Ctrl+W` | close tab |
+| `F6` | web panel | `Ctrl+B` | show or hide explorer |
+| `F7` | layout | `Ctrl+D` | diff of the last agent change |
+| `F8` | allow and continue | `Ctrl+Q` | quit |
 
-## Dashboard (`F4`, abtop tarzı)
+If you have unsaved edits in a file, an agent's change does not overwrite them in the editor; you get a warning instead.
+
+## Manager and workers
+
+The manager runs with restricted tools: it does not read or write code. It plans, starts workers, sends them tasks and summarizes the result. It is asked to pick the cheapest model that can do the job and to reuse idle workers.
+
+Limits enforced by crewtop:
+
+- At most 6 workers, and at most 12 automatic manager turns without a message from you
+- Workers cannot use Opus or a mode without a sandbox
+- Workers stay inside the manager's folder
+- Claude workers start without your MCP servers, which keeps their turns much cheaper
+
+## Token controls
+
+- **Budget:** `/budget 500k` pauses automatic manager work once that many tokens (cache reads included) have been used since crewtop started. Running agents are not cut off and your own messages still go through.
+- **Eco mode:** `/eco on` limits the crew to 3 workers and 4 automatic turns, shortens reports and compacts the manager at 20% context. A worker whose context has grown large restarts in a fresh session with a short project note left by earlier workers. Savings depend on the task.
+
+## Permissions and safety
+
+- An agent that needs permission is shown as `waiting`. `F8` raises its permission by one step and lets it continue. It never selects a mode without a sandbox.
+- With `/worktree on`, each new worker gets its own git worktree and `crewtop/...` branch under `~/.crewtop/worktrees/`. Uncommitted changes are not visible there, and you merge the results yourself.
+- Sign-in is handled by each CLI. crewtop does not see or store your credentials.
+
+## Dashboard
+
+`F4` shows context usage, quotas, tokens, projects, all sessions and the tool timeline of the selected agent.
 
 ![dashboard](docs/dashboard.png)
 
-- **context:** tahmini output hızı (yalnızca metin; tool çağrısı token'ları sayılmaz) ve context'i en dolu 4 ajan.
-- **quota:** 5 saatlik / 7 günlük kullanım. Claude: ajanın turunda gelen `rate_limit_event` (ilk turdan önce "veri yok"). Gemini: `agy usage`, 30 sn'de bir.
-- **tokens / projects / sessions:** seçili ajanın token'ları, klasörlerin git durumu, tüm ajanlar.
-- **seçili ajan:** alt ajanları ve tool timeline'ı. Seçmek için `Alt+↑/↓` ya da satıra tıkla.
+## Setup screen
 
-## Görünüm
+![setup screen](docs/setup.png)
 
-Arka plan çizilmez, terminalinki görünür: Windows Terminal'de Ayarlar → profil → Görünüm → arka plan opaklığı. 42 satırdan kısa pencerede alt grafikler, 100 sütundan dar pencerede explorer gizlenir.
+## Backends
 
-Komutlar (kutuya yaz; `@isim` ve `/komut` için Tab tamamlar): `/manager`, `/new`, `/stop isim|all`, `/resume isim|all`, `/mode isim mod`, `/rm isim|done`, `/open yol`, `/clear`, `/code`, `/help`.
-Kısayollar: `F1` yardım · `F2` yeni ajan · `F3` manager · `F4` dashboard · `F7` düzen · `Ctrl+Q` çık.
+| | Claude Code | Antigravity | Codex |
+|---|---|---|---|
+| Command | `claude` | `agy` | `codex` |
+| Role | worker | manager or worker | manager or worker |
+| Permission modes | `manual`, `acceptEdits`, `auto`, `plan`, `dontAsk`, `bypassPermissions` | `auto`, `accept-edits`, `plan`, `bypass` | `workspace-write`, `read-only`, `full-auto` |
 
-Emir kutusunda `↑` / `↓` önceki emirleri getirir. Bilinmeyen bir `/komut` ajanlara gönderilmez; ajanın kendi komutuysa `@isim /komut` yaz.
+To add another backend, implement `AgentAdapter` in `crewtop/adapters.py`. `ClaudeCodeAdapter` and `DemoAdapter` are examples.
 
-**İzin bekleyen ajan (`waiting`):** `F8` (ya da `/allow isim`) izni bir basamak yükseltir ve ajanı kaldığı yerden devam ettirir. Sandbox'sız modlara hiç çıkmaz; elle seçmek için `/mode isim mod`.
+## Skills
 
-**Bildirim:** ajan izin beklediğinde, hata verdiğinde ya da uzun bir iş bittiğinde terminal zili çalar, Windows'ta bildirim çıkar. `/notify off` kapatır, `/notify test` dener.
+A skill is a reusable agent template: backend, model, mode and role prompt. `review`, `test` and `explain` are built in. Use one in any message (`@docs /review check auth.py`) or pick it in the new agent dialog.
 
-**Çıkış:** kaydedilmemiş dosya ya da çalışan ajan varsa ilk `Ctrl+Q` uyarır, ikincisi çıkar. Ajan durunca başlattığı komutlar da (sunucu, test) sonlanır.
-
-**Projeler:** her ajan, crewtop'un açıldığı klasöre aittir; başka klasörde açınca yüklenmez. Eski sürümlerin kayıtları kendi çalışma klasörüne göre eşleşir.
-
-Ajan çalışırken gelen mesaj sıraya girer (kartta `⏳ n sırada`). Oturumlar `~/.crewtop/<id>.json` altında saklanır; tekrar açınca ajanlar `stopped` gelir, ilk mesajda ya da `/resume` ile `--resume` / `--conversation` ile devam eder. `@` olmadan yazılan mesaj durdurulmuş ajanları da başlatır.
-
-Durumlar: `working`, `waiting` (izin gerekiyor), `idle`, `error`, `stopped`.
-
-## Backend'ler: `claude`, `agy` ve `codex`
-
-Her ajan bir backend seçer (F2 penceresindeki `backend`):
-
-| | claude | agy (Antigravity CLI) |
-|---|---|---|
-| komut | `claude -p --input-format stream-json ...` | `agy -p= --input-format stream-json --output-format stream-json` |
-| resume | `--resume <session_id>` | `--conversation <id>` |
-| modlar | `manual`, `acceptEdits`, `auto`, `plan`, `dontAsk`, `bypassPermissions` | `auto`, `accept-edits`, `plan`, `bypass` (= `--dangerously-skip-permissions`) |
-| maliyet | `total_cost_usd` | yok (`n/a`) |
-
-`agy -p` tek başına bir sonraki flag'i prompt sanır, bu yüzden `-p=` kullanılır. Headless modda izin sorulamaz: `agy`'de `accept-edits` ile shell komutu otomatik reddedilir ve ajan `waiting` görünür; komut çalıştırtacaksan `auto` seç.
-
-`codex` (OpenAI Codex CLI): her tur `codex exec --json`, devamı `codex exec resume <thread>`. Modlar: `workspace-write`, `read-only`, `full-auto` (sandbox yok; yalnızca senin elle açtığın ajanlarda).
-
-## Skill'ler
-
-Skill = tekrar kullanılabilir ajan şablonu (backend, model, mod ve rol prompt'u). Hazır olanlar: `review`, `test`, `explain`.
-
-- **F2 penceresinde** `skill` seç: backend/model/mod otomatik dolar, rol prompt'u ajanın ilk mesajı olur. İsim boşsa skill adı kullanılır.
-- **Herhangi bir emirde** `@docs /review auth.py'yi kontrol et` yaz: skill prompt'u + görevin ajana gider, ekranda sadece yazdığın görünür. `@` olmazsa skill herkese gider.
-- **Kendi skill'in:** `~/.crewtop/skills/<isim>.json`
+Add your own as `~/.crewtop/skills/<name>.json`:
 
 ```json
-{"description": "kısa açıklama", "prompt": "rol/talimat", "backend": "agy", "model": "gemini-4-neon-high", "permission_mode": "auto"}
+{"description": "short description", "prompt": "role and instructions", "backend": "agy", "permission_mode": "auto"}
 ```
 
-## Yeni backend eklemek
+## Web panel
 
-`crewtop/adapters.py` içindeki `AgentAdapter`'ı (`start`, `send`, `stop`, `running`) implement et ve `Event` (`init`, `ctx`, `text`, `tool_use`, `tool_result`, `result`, `exit`) üret. `ClaudeCodeAdapter` ve `DemoAdapter` örnek.
+Install with `pip install -e ".[web]"`.
 
-## Bilinen sınırlar
+- The terminal app starts the panel by itself and `F6` opens it. Disable it with `--no-web`.
+- `crewtop --web` runs only the panel. It binds to `127.0.0.1` and requires a token.
+- `crewtop --web-tui` serves the terminal interface in a browser. **It has no token: anyone who can reach the address can run commands on your machine.** Keep it on `127.0.0.1` and use an SSH tunnel for remote access.
 
-- `claude -p` etkileşimli permission sorusu sormaz; izin gerektiren tool reddedilir ve `waiting` olarak görünür. Onay için `--permission-mode` (örn. `acceptEdits`) seç.
-- `total_cost_usd` oturum boyunca kümülatif kabul edilir; token'lar turn başına toplanır.
+## Where data is stored
 
-## Web arayüzü
+Sessions, settings, skills and project notes live in `~/.crewtop/`. Agents belong to the folder crewtop was started in and resume on their next message.
 
-`pip install -e ".[web]"` sonrasında üç yol var:
+## Development
 
-- **TUI içinden:** `crewtop` paneli kendiliğinden açar (8000 doluysa sonraki boş port), adres akışta yazar, `F6` tarayıcıda açar. Aynı ajanları gösterir. Kapatmak için `--no-web`.
-- **Sadece web:** `crewtop --web [--port 8000] [--no-open] [--demo]`. Her zaman `127.0.0.1`'e bağlanır ve token ister.
-- **Terminalin tarayıcı kopyası:** `crewtop --web-tui [--host 127.0.0.1] [--port 8000]`. Burada token yok: **host/porta erişebilen herkes bu makinede komut çalıştırabilir.** `127.0.0.1`'de bırak, uzaktan erişim için SSH tüneli kullan.
+```bash
+pip install -e ".[web,test]"
+pytest
+```
+
+## Known limitations
+
+- Headless `claude -p` cannot ask for permission interactively. The tool is denied and the agent shows as `waiting`.
+- The Codex model list is read from the CLI's own cache file, which is not a documented interface.
+- A few dashboard features depend on what each CLI reports, so cost and quota are not available for every backend.

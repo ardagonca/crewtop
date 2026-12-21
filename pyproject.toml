@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "crewtop"
 version = "0.1.0"
-description = "btop-style TUI to watch and talk to Claude Code agents"
+description = "Run Claude Code, Antigravity and Codex CLI agents as one team, from your terminal"
 requires-python = ">=3.11"
 dependencies = ["textual[syntax]>=0.80"]
 
