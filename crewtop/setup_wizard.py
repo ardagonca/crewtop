@@ -18,7 +18,7 @@ from textual.screen import ModalScreen
 from textual.widgets import OptionList, Static
 from textual.widgets.option_list import Option
 
-from .logo import HEIGHT, WIDTH, crew
+from .logo import HEIGHT, ORANGE, PINK, VIOLET, WIDTH, blend, crew
 
 
 @dataclass(frozen=True)
@@ -90,7 +90,7 @@ def banner(tick: int) -> Text:
     for row, line in enumerate(BANNER):
         for col, ch in enumerate(line):
             lit = shown == width and 0 <= col + row - glint < 6
-            text.append(ch if col < shown else " ", style=SHINE if lit else ACCENT)
+            text.append(ch if col < shown else " ", style=SHINE if lit else blend((ORANGE, PINK, VIOLET), col / width))
         if row < len(BANNER) - 1:
             text.append("\n")
     return text
@@ -185,7 +185,7 @@ class SetupApp(App[str]):
     Screen {{ background: #141414; color: #d4d4d4; }}
     #page {{ height: 1fr; padding: 1 2; }}
     #welcome {{ width: 44; border: round {ACCENT}; padding: 0 1; }}
-    #mascot {{ width: {WIDTH}; height: {HEIGHT}; margin: 1 0 0 14; }}
+    #mascot {{ width: {WIDTH}; height: {HEIGHT}; margin: 1 0 0 10; }}
     #logo {{ width: 62; height: 6; margin: 1 0; }}
     #checks {{ height: 3; }}
     #ask {{ margin-top: 1; }}
