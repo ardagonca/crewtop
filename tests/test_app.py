@@ -285,3 +285,26 @@ async def test_usage_graphs_are_off_until_f5(tmp_path):
         assert not app.query_one("#usage").display
         await pilot.press("f5")
         assert app.query_one("#usage").display
+
+
+async def test_menu_offers_what_can_follow_a_command(tmp_path, monkeypatch):
+    monkeypatch.setattr("crewtop.app.codex_models", lambda: ["gpt-test"])
+    app = CrewtopApp(demo=True, store=tmp_path, web_port=None, scenario="team")
+    async with app.run_test(size=(150, 42)) as pilot:
+        box = app.query_one("#msg")
+        rows = lambda text: [w for w, _ in box.options(text)]
+        app._agy_models = ["gemini-a", "gemini-b"]
+        assert rows("/manager-model ")[-3:] == ["gemini-a", "gemini-b", "codex"]
+        assert rows("/manager-model gemini-b") == ["gemini-b"]
+        assert rows("/manager-model codex ") == ["gpt-test"]
+        assert rows("/eco ") == ["on", "off"] and rows("/worktree of") == ["off"]
+        assert "off" in rows("/budget ")
+        name = app.agents[0].name
+        assert name in rows("/mode ") and rows(f"/mode {name} ")
+        assert rows(f"/stop {name} ") == []
+        box.focus()
+        box.load_text("/manager-model")
+        box.quiet = box.text  # menu closed, as if the command was recalled
+        await pilot.press("enter")
+        await pilot.pause()
+        assert box.text == "/manager-model " and box.menu.display

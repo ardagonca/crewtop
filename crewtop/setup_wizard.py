@@ -218,7 +218,7 @@ class SetupApp(App[str]):
 
     def animate_frame(self) -> None:
         self.tick += 1
-        if len(self.screen_stack) > 1:
+        if len(self.screen_stack) > 1 or not self.query("#logo"):
             return
         self.query_one("#logo", Static).update(banner(self.tick))
         if not self.rows:

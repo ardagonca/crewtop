@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import time
+import tomllib
 import webbrowser
 from dataclasses import dataclass
 from datetime import datetime
@@ -42,6 +43,7 @@ from .office import OfficeView
 from .agent import BACKENDS, REPORT_TAG, STORE, Agent
 from .core import Limits, ManagerCore, parse_amount
 from .manager import agy_models, build_prompt, parse_block, split_blocks, summarize
+from .manager_policy import DEFAULT_MODEL
 from .parser import Event
 from .quota import agy_source, codex_source, fetch_agy_quota, from_windows, providers
 from .skills import expand, load as load_skills
@@ -273,6 +275,15 @@ def fuzzy(q: str, s: str) -> float | None:
     return score - len(s) * 0.01
 
 
+def codex_models() -> list[str]:
+    """The model set in ~/.codex/config.toml; the Codex CLI has no command that lists models."""
+    try:
+        model = tomllib.loads((Path.home() / ".codex" / "config.toml").read_text(encoding="utf-8")).get("model")
+    except (OSError, ValueError):
+        return []
+    return [model] if isinstance(model, str) and model and " " not in model else []
+
+
 def list_files(root: Path, limit: int = MAX_FILES) -> list[Path]:
     out: list[Path] = []
     for d, dirs, files in os.walk(root):
@@ -366,12 +377,45 @@ class MsgInput(CompletingArea):
             rows, mark = agents + [("all", "all agents")], "@"
         elif word.startswith("/") and (not head or head.startswith("@")):
             rows, mark = list(COMMAND_HELP.items()) + [(n, "skill") for n in sorted(self.app.skills)], "/"
-        elif head in ("/stop", "/resume", "/rm") and word:
-            rows, mark = agents + [("done" if head == "/rm" else "all", "hepsi")], ""
+        elif head.startswith("/"):
+            cmd, _, given = head.partition(" ")
+            rows, mark = self.arg_rows(cmd[1:], given.split()), ""
         else:
             return []
         typed = word[len(mark):].lower()
         return [(mark + name, text) for name, text in rows if name.lower().startswith(typed)]
+
+    def arg_rows(self, cmd: str, given: list[str]) -> list[tuple[str, str]]:
+        """What can come next after "/cmd given..."."""
+        app = self.app
+        agents = [(a.name, f"{a.backend} · {a.status}") for a in app.agents]
+        if cmd == "mode" and len(given) == 1:
+            a = app.find(given[0])
+            return [(m, "current" if m == a.permission_mode else f"{a.backend} mode") for m in BACKENDS[a.backend]] if a else []
+        if cmd == "manager-model":
+            policy = app.manager_policy
+            if given == ["codex"]:
+                return [(m, "from your Codex config") for m in codex_models()]
+            if given not in ([], ["agy"]):
+                return []
+            names = list(dict.fromkeys([DEFAULT_MODEL, *app.agy_list()]))
+            rows = [(n, "current" if (policy.backend, policy.model) == ("agy", n) else
+                     "default" if n == DEFAULT_MODEL else "Antigravity") for n in names]
+            return rows if given else rows + [("codex", "current" if policy.backend == "codex" else "Codex as the manager")]
+        if given:
+            return []
+        if cmd in ("stop", "resume", "rm"):
+            return agents + [("done", "all finished workers") if cmd == "rm" else ("all", "all agents")]
+        if cmd == "mode":
+            return agents
+        if cmd in ("eco", "worktree"):
+            now = app.limits.eco if cmd == "eco" else app.limits.worktree
+            return [(v, "current" if (v == "on") == now else f"turn {v}") for v in ("on", "off")]
+        if cmd == "budget":
+            return [(v, "tokens") for v in ("500k", "1m", "2m", "5m")] + [("off", "no limit")]
+        if cmd == "open":
+            return [(f.relative_to(app.root).as_posix(), "") for f in app.open_choices()]
+        return []
 
     @property
     def menu(self) -> OptionList:
@@ -384,7 +428,7 @@ class MsgInput(CompletingArea):
         menu.clear_options()
         menu.display = bool(rows)
         for word, text in rows:
-            menu.add_option(Option(Text.assemble((f" {word:<20}", f"bold {ACCENT}"), (text, MUTED)), id=word))
+            menu.add_option(Option(Text.assemble((f" {word:<28} ", f"bold {ACCENT}"), (text, MUTED)), id=word))
         if rows:
             menu.highlighted = 0
 
@@ -1246,9 +1290,18 @@ class CrewtopApp(ManagerCore, App):
             self.spawn(self.submit(a, text))
 
     async def run_command(self, head: str, arg: str) -> None:
+        if head in ("manager-model", "mode", "open") and not arg.strip():
+            box = self.query_one("#msg", MsgInput)
+            box.load_text(f"/{head} ")
+            box.move_cursor(box.document.end)
+            box.quiet = None
+            box.suggest()
+            return
         if head == "manager-model":
             try:
                 backend, sep, model = arg.partition(" ")
+                if arg.strip() in ("agy", "codex"):  # the backend alone: its default model
+                    backend, sep, model = arg.strip(), " ", DEFAULT_MODEL if arg.strip() == "agy" else ""
                 self.manager_policy.update({"backend": backend, "model": model} if sep else {"model": arg})
                 self.say(f"Manager model: {arg} (from the next turn)")
             except (ValueError, OSError) as e:
@@ -1658,6 +1711,29 @@ class CrewtopApp(ManagerCore, App):
         self.editor.display = False
         box.display = True
 
+    _agy_models: list[str] | None = None
+    _open_choices: tuple[float, Path, list[Path]] | None = None
+
+    def agy_list(self) -> list[str]:
+        """`agy models`, asked once in the background; the menu redraws when the answer arrives."""
+        if self._agy_models is None:
+            self._agy_models = []
+            if not self.demo:
+                self.run_worker(self.load_agy_models())
+        return self._agy_models
+
+    async def load_agy_models(self) -> None:
+        self._agy_models = await asyncio.to_thread(agy_models)
+        box = self.query_one("#msg", MsgInput)
+        if box.text.startswith("/manager-model "):
+            box.suggest()
+
+    def open_choices(self) -> list[Path]:
+        cached = self._open_choices  # walking the folder on every keystroke would lag
+        if not cached or cached[1] != self.root or time.monotonic() - cached[0] > 5:
+            self._open_choices = cached = (time.monotonic(), self.root, list_files(self.root))
+        return cached[2]
+
     def action_quick_open(self) -> None:
         self.push_screen(QuickOpen(self.root), lambda p: p and self.open_file(p))
 
@@ -1784,7 +1860,7 @@ class CrewtopApp(ManagerCore, App):
                           (time.strftime("%H:%M:%S"), FG)))
 
     def spin_star(self) -> None:
-        if len(self.screen_stack) == 1 and any(a.status == "working" for a in self.agents):
+        if len(self.screen_stack) == 1 and self.query("#top") and any(a.status == "working" for a in self.agents):
             self.spin += 1
             self.draw_top()
 

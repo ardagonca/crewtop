@@ -76,8 +76,8 @@ async def test_command_history(tmp_path):
     app = make_app(tmp_path)
     async with app.run_test(size=(150, 45)) as pilot:
         box = app.query_one("#msg")
-        await pilot.press(*"/clear", "enter", *"/open", "enter", *"dra", "up")
-        assert box.text == "/open"
+        await pilot.press(*"/clear", "enter", *"/code", "enter", *"dra", "up")
+        assert box.text == "/code"
         await pilot.press("up", "up")
         assert box.text == "/clear"
         await pilot.press("down", "down")
