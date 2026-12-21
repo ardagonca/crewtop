@@ -35,15 +35,15 @@ class Tool:
 
 
 TOOLS = (
-    Tool("claude", "Claude Code", "alt ajan",
+    Tool("claude", "Claude Code", "worker",
          "curl -fsSL https://claude.ai/install.cmd -o install.cmd && install.cmd && del install.cmd",
          "curl -fsSL https://claude.ai/install.sh | bash",
          ("auth", "login"), ("auth", "status")),
-    Tool("agy", "Antigravity", "manager veya alt ajan",
+    Tool("agy", "Antigravity", "manager or worker",
          "curl -fsSL https://antigravity.google/cli/install.cmd -o install.cmd && install.cmd && del install.cmd",
          "curl -fsSL https://antigravity.google/cli/install.sh | bash",
          (), None),  # plain `agy` asks to sign in on first start
-    Tool("codex", "Codex", "manager veya alt ajan",
+    Tool("codex", "Codex", "manager or worker",
          'powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"',
          "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
          ("login",), ("login", "status")),
@@ -100,16 +100,16 @@ def status(tool: Tool, exe: str | None, ok: bool | None, frame: int | None = Non
     if frame is not None:
         text.append(f"  {SPINNER[frame % len(SPINNER)]} ", style=ACCENT)
         text.append(f"{tool.label:<14}")
-        text.append("kontrol ediliyor…", style="dim")
+        text.append("checking…", style="dim")
         return text
     if not exe:
-        mark, style, state = "✗", BAD, "yüklü değil"
+        mark, style, state = "✗", BAD, "not installed"
     elif ok is False:
-        mark, style, state = "!", WARN, "yüklü, giriş yapılmamış"
+        mark, style, state = "!", WARN, "installed, not signed in"
     elif ok:
-        mark, style, state = "✓", OK, "hazır"
+        mark, style, state = "✓", OK, "ready"
     else:
-        mark, style, state = "✓", OK, "yüklü"
+        mark, style, state = "✓", OK, "installed"
     text.append(f"  {mark} ", style=f"bold {style}")
     text.append(f"{tool.label:<14}")
     text.append(f"{state:<26}", style=style)
@@ -119,8 +119,8 @@ def status(tool: Tool, exe: str | None, ok: bool | None, frame: int | None = Non
 
 def action(tool: Tool, exe: str | None, ok: bool | None) -> str:
     if not exe:
-        return f"{tool.label} yükle"
-    return f"{tool.label} hesabını değiştir" if ok else f"{tool.label} ile giriş yap"
+        return f"Install {tool.label}"
+    return f"Switch {tool.label} account" if ok else f"Sign in to {tool.label}"
 
 
 class Menu(OptionList):
@@ -158,7 +158,7 @@ class Menu(OptionList):
 
 
 class ConfirmInstall(ModalScreen[bool]):
-    BINDINGS = [("escape", "dismiss(False)", "Vazgeç")]
+    BINDINGS = [("escape", "dismiss(False)", "Cancel")]
 
     def __init__(self, tool: Tool):
         super().__init__()
@@ -166,12 +166,12 @@ class ConfirmInstall(ModalScreen[bool]):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="box"):
-            yield Static(Text(f"{self.tool.label} yüklensin mi?", style=f"bold {ACCENT}"))
-            yield Static("\nÇalıştırılacak resmi komut:\n")
+            yield Static(Text(f"Install {self.tool.label}?", style=f"bold {ACCENT}"))
+            yield Static("\nOfficial command that will run:\n")
             yield Static(Text(f"  {self.tool.install}"), id="cmd")
             yield Static("")
-            yield Menu([("no", "Hayır, geri dön"), ("yes", "Evet, yükle")], id="confirm")
-            yield Static(Text("\nEsc ile vazgeç", style="dim"))
+            yield Menu([("no", "No, go back"), ("yes", "Yes, install")], id="confirm")
+            yield Static(Text("\nEsc to cancel", style="dim"))
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         event.stop()
@@ -193,7 +193,7 @@ class SetupApp(App[str]):
     ConfirmInstall {{ background: #141414; padding: 1 2; }}
     #box {{ height: auto; border: round {ACCENT}; padding: 1 2; }}
     """
-    BINDINGS = [("r", "recheck", "Yenile"), ("q,escape", "quit", "Çıkış")]
+    BINDINGS = [("r", "recheck", "Refresh"), ("q,escape", "quit", "Quit")]
 
     def __init__(self, which=shutil.which, run=subprocess.run):
         super().__init__()
@@ -203,13 +203,13 @@ class SetupApp(App[str]):
 
     def compose(self) -> ComposeResult:
         with VerticalScroll(id="page", can_focus=False):
-            yield Static(Text.assemble(("✻ ", ACCENT), ("crewtop'a hoş geldin!", "bold")), id="welcome")
+            yield Static(Text.assemble(("✻ ", ACCENT), ("Welcome to crewtop!", "bold")), id="welcome")
             yield Static(banner(0), id="logo")
             yield Static(id="checks")
             yield Static(id="ask")
             yield Menu([(t.key, t.label) for t in TOOLS]
-                       + [("start", "crewtop'u başlat"), ("quit", "Çıkış")], id="menu")
-            yield Static("↑↓ veya 1-5 ile seç · Enter onayla · r yenile · q çık", id="keys")
+                       + [("start", "Start crewtop"), ("quit", "Quit")], id="menu")
+            yield Static("↑↓ or 1-5 to select · Enter to confirm · r refresh · q quit", id="keys")
 
     def on_mount(self) -> None:
         self.query_one("#menu", Menu).focus()
@@ -233,7 +233,7 @@ class SetupApp(App[str]):
     def action_recheck(self) -> None:
         self.rows = []
         self.draw_checks()
-        self.query_one("#ask", Static).update(Text("Kurulumun kontrol ediliyor…", style="dim"))
+        self.query_one("#ask", Static).update(Text("Checking your setup…", style="dim"))
         self.check_tools()
 
     @work(thread=True, exclusive=True)
@@ -249,11 +249,11 @@ class SetupApp(App[str]):
             menu.relabel(row[0].key, action(*row))
         found = {tool.key for tool, exe, _ in rows if exe}
         if not found:
-            ask, style = "Henüz bir ajan yüklü değil. Hangisini kurmak istersin?", WARN
+            ask, style = "No agent is installed yet. Which one do you want to set up?", WARN
         elif not found & {"agy", "codex"}:
-            ask, style = "Manager için Antigravity ya da Codex de lazım. Ne yapalım?", WARN
+            ask, style = "The manager also needs Antigravity or Codex. What next?", WARN
         else:
-            ask, style = "Her şey hazır. Ne yapmak istersin?", "bold"
+            ask, style = "Everything is ready. What do you want to do?", "bold"
         self.query_one("#ask", Static).update(Text(ask, style=style))
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
@@ -265,11 +265,11 @@ class SetupApp(App[str]):
         elif self.rows:  # ignore Enter while the check is still running
             tool, exe, _ = next(row for row in self.rows if row[0].key == key)
             if exe:
-                self.in_terminal(f"{tool.label} giriş ekranı açılıyor. Bitince araçtan çık.", [exe, *tool.login])
+                self.in_terminal(f"Opening the {tool.label} sign-in screen. Exit the tool when done.", [exe, *tool.login])
             else:
                 self.push_screen(ConfirmInstall(tool), lambda yes: yes and self.in_terminal(
-                    f"{tool.label} yükleniyor…", tool.install, shell=True,
-                    after="Hâlâ 'kurulu değil' görünürse pencereyi kapatıp yeniden aç."))
+                    f"Installing {tool.label}…", tool.install, shell=True,
+                    after="If it still shows as not installed, close this window and open a new one."))
 
     def terminal(self):
         """Hand the real terminal to another program for a while."""
@@ -286,7 +286,7 @@ class SetupApp(App[str]):
                     print(f"\n{error}")
             if not self.is_headless:
                 with contextlib.suppress(EOFError, KeyboardInterrupt):
-                    input(f"\n{after}\ncrewtop kurulumuna dönmek için Enter… ")
+                    input(f"\n{after}\nPress Enter to return to crewtop setup… ")
         self.action_recheck()
 
 

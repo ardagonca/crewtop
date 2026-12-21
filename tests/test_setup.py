@@ -18,8 +18,8 @@ async def ready(app, pilot):
 
 def test_check_reports_missing_and_signed_out():
     rows = sw.check(which=lambda k: "/bin/claude" if k == "claude" else None, run=runner([], code=1))
-    assert "giriş yapılmamış" in sw.status(*rows[0]).plain
-    assert "yüklü değil" in sw.status(*rows[1]).plain
+    assert "not signed in" in sw.status(*rows[0]).plain
+    assert "not installed" in sw.status(*rows[1]).plain
 
 
 def test_banner_types_in_then_stays_full():
@@ -45,7 +45,7 @@ async def test_install_needs_an_explicit_yes():
         menu = await ready(app, pilot)
         await pilot.press("1")
         await pilot.pause()
-        await pilot.press("enter")  # the pointer starts on "Hayır"
+        await pilot.press("enter")  # the pointer starts on "No"
         await pilot.pause()
         assert calls == []
         await pilot.press("1")

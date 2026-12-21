@@ -68,11 +68,11 @@ COMMANDS = {"mode", "new", "stop", "resume", "clear", "help", "code", "manager",
 CARD_H = 5  # 4 lines + blank
 # one line each for the "/" menu above the command box
 COMMAND_HELP = {
-    "manager": "manager oluştur", "new": "yeni ajan aç", "stop": "ajanı durdur", "resume": "kaldığı yerden devam ettir",
-    "rm": "ajanı listeden sil", "open": "dosya aç", "mode": "izin modunu değiştir", "manager-model": "manager modelini seç",
-    "compact": "manager bağlamını sıkıştır", "clear": "akışı temizle", "code": "ekran düzenini değiştir",
-    "budget": "token sınırı koy (500k / off)", "worktree": "her ajana ayrı git worktree (on / off)", "help": "yardım",
-    "eco": "az token harca: sıkı sınırlar + proje notu (on / off)"}
+    "manager": "create the manager", "new": "open a new agent", "stop": "stop an agent", "resume": "continue where it left off",
+    "rm": "remove an agent from the list", "open": "open a file", "mode": "change permission mode", "manager-model": "choose the manager model",
+    "compact": "compact the manager context", "clear": "clear the feed", "code": "change the screen layout",
+    "budget": "set a token limit (500k / off)", "worktree": "separate git worktree per agent (on / off)", "help": "help",
+    "eco": "use fewer tokens: tighter limits + project notes (on / off)"}
 MAX_FILES = 5000
 GIT_COLORS = {"M": YELLOW, "A": GREEN, "U": GREEN, "D": RED, "R": CYAN}
 HELP = """\
@@ -363,7 +363,7 @@ class MsgInput(CompletingArea):
         head, _, word = before.rpartition(" ")
         agents = [(a.name, f"{a.backend} · {a.status}") for a in self.app.agents]
         if word.startswith("@") and all(w.startswith("@") for w in head.split()):
-            rows, mark = agents + [("all", "tüm ajanlar")], "@"
+            rows, mark = agents + [("all", "all agents")], "@"
         elif word.startswith("/") and (not head or head.startswith("@")):
             rows, mark = list(COMMAND_HELP.items()) + [(n, "skill") for n in sorted(self.app.skills)], "/"
         elif head in ("/stop", "/resume", "/rm") and word:
@@ -1296,8 +1296,8 @@ class CrewtopApp(ManagerCore, App):
             elif arg:
                 self.say("Usage: /eco on|off")
                 return
-            self.say("Eco mod açık: en fazla 3 alt ajan, 4 otomatik tur, şişen ajan proje notuyla temiz başlar."
-                     if self.limits.eco else "Eco mod kapalı.")
+            self.say("Eco mode on: up to 3 workers, 4 automatic turns, a bloated agent restarts with the project notes."
+                     if self.limits.eco else "Eco mode off.")
             self.refresh_ui()
         elif head == "open":
             p = (self.root / arg).resolve() if arg else None
@@ -1840,19 +1840,19 @@ class CrewtopApp(ManagerCore, App):
     def welcome(self) -> Text:
         """Shown instead of the cards while there is no agent to show."""
         if self.agents:
-            return Text("Aktif ajan yok. Eskileri görmek için h.", style=MUTED)
+            return Text("No active agents. Press h to see old ones.", style=MUTED)
         t = Text()
-        t.append("✻ Başlamak için\n\n", style=f"bold {ACCENT}")
-        for key, what in (("F3", "manager oluştur, işi o dağıtsın"), ("❯", "alttaki kutuya işi yaz, Enter"),
-                          ("F2", "ya da tek bir ajan aç"), ("/", "komutları gör"), ("F1", "yardım")):
+        t.append("✻ Getting started\n\n", style=f"bold {ACCENT}")
+        for key, what in (("F3", "create a manager to split the work"), ("❯", "type your task in the box below, Enter"),
+                          ("F2", "or open a single agent"), ("/", "see the commands"), ("F1", "help")):
             t.append(f"  {key:<4}", style=f"bold {ACCENT}")
             t.append(what + "\n")
         if not self.demo:
             have = {name for name in ("claude", "agy", "codex") if shutil.which(name)}
-            missing = ("Hiçbir ajan aracı yüklü değil." if not have else
-                       "Manager için Antigravity ya da Codex gerek." if not have & {"agy", "codex"} else "")
+            missing = ("No agent CLI is installed." if not have else
+                       "The manager needs Antigravity or Codex." if not have & {"agy", "codex"} else "")
             if missing:
-                t.append(f"\n  ! {missing}\n    Çıkıp 'crewtop setup' çalıştır.", style=YELLOW)
+                t.append(f"\n  ! {missing}\n    Quit and run 'crewtop setup'.", style=YELLOW)
         return t
 
     def net_line(self) -> str:
