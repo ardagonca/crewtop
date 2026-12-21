@@ -8,6 +8,7 @@ Claude Code ajanlarını canlı izleyebildiğin ve içinden onlara mesaj yazabil
 
 ```
 pip install -e .
+crewtop setup      # ilk kurulum: claude / agy / codex kontrolü, kurulum ve giriş
 crewtop            # gerçek ajanlar (claude PATH'te olmalı)
 crewtop --demo     # sahte ajanlar, claude çağrılmaz, hiçbir şey kaydedilmez
 ```

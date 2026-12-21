@@ -2089,6 +2089,7 @@ def serve_web(host: str, port: int, demo: bool) -> None:
 
 def main() -> None:
     p = argparse.ArgumentParser(prog="crewtop", description="A terminal IDE for agent teams")
+    p.add_argument("command", nargs="?", choices=["setup"], help="setup: check the agent CLIs, install and sign in")
     p.add_argument("--demo", action="store_true", help="fake agents, no claude/agy calls, nothing saved")
     p.add_argument("--web", action="store_true", help="serve the web panel on 127.0.0.1 (needs: pip install -e \".[web]\")")
     p.add_argument("--web-tui", action="store_true", help="serve this terminal UI in a browser (needs the web extra)")
@@ -2097,6 +2098,9 @@ def main() -> None:
     p.add_argument("--host", default="127.0.0.1", help="--web bind address (default 127.0.0.1)")
     p.add_argument("--port", type=int, default=8000, help="--web port (default 8000)")
     args = p.parse_args()
+    if args.command == "setup":
+        from . import setup_wizard
+        sys.exit(setup_wizard.main())
     if args.web:
         try:
             from .web.server import serve
