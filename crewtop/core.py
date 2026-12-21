@@ -10,6 +10,7 @@ import subprocess
 import uuid
 from pathlib import Path
 
+from . import eco
 from .agent import REPORT_TAG, Agent
 from .manager import MAX_AUTO_TURNS, build_report, run_manager_actions
 
@@ -27,15 +28,16 @@ def parse_amount(text: str) -> int:
 
 
 class Limits:
-    """~/.crewtop/limits.json: {"budget": tokens per run (0 = off), "worktree": bool, "context_windows": {model part: tokens}}."""
+    """~/.crewtop/limits.json: {"budget": tokens per run (0 = off), "worktree": bool, "eco": bool, "context_windows": {model part: tokens}}."""
 
     def __init__(self, store: Path, persist: bool = True):
         self.path, self.persist = store / "limits.json", persist
-        self.budget, self.worktree, self.context_windows = 0, False, {}
+        self.budget, self.worktree, self.eco, self.context_windows = 0, False, False, {}
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
             self.budget = max(0, int(data.get("budget", 0)))
             self.worktree = data.get("worktree") is True
+            self.eco = data.get("eco") is True
             self.context_windows = {str(k): int(v) for k, v in data.get("context_windows", {}).items() if int(v) > 0}
         except (OSError, ValueError, TypeError, AttributeError):
             pass
@@ -44,7 +46,7 @@ class Limits:
         if not self.persist:
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps({"budget": self.budget, "worktree": self.worktree,
+        self.path.write_text(json.dumps({"budget": self.budget, "worktree": self.worktree, "eco": self.eco,
                                          "context_windows": self.context_windows}), encoding="utf-8")
 
 
@@ -89,8 +91,9 @@ class ManagerCore:
         if self.over_budget():
             self.budget_note()
             return False
-        if self.turns_used(mgr) >= MAX_AUTO_TURNS:
-            self.note(f"♛ {mgr.name}: {MAX_AUTO_TURNS} automatic turns used up. Type something to continue.")
+        cap = eco.MAX_AUTO_TURNS if self.limits.eco else MAX_AUTO_TURNS
+        if self.turns_used(mgr) >= cap:
+            self.note(f"♛ {mgr.name}: {cap} automatic turns used up. Type something to continue.")
             return False
         self.add_turn(mgr)
         self.spawn(self.submit(mgr, text))
@@ -113,6 +116,54 @@ class ManagerCore:
     def after_actions(self) -> None:
         pass
 
+    # -- eco mode (see eco.py); both hosts call eco_before just before a message is delivered
+    notes_text = ""  # demo / unsaved runs keep the project note here
+
+    def project_notes(self) -> str:
+        if not self.limits.persist:
+            return self.notes_text
+        try:
+            return eco.path(self.store, self.workspace.path).read_text(encoding="utf-8")
+        except OSError:
+            return ""
+
+    def keep_notes(self, a: Agent) -> None:
+        """Save the NOTES block of the agent's newest reply that has one."""
+        found = next((n for m in reversed(a.messages) if m["role"] == "assistant" and (n := eco.extract(m["text"]))), "")
+        if not found:
+            return
+        text = eco.add(self.project_notes(), f"- [{a.name}] {found}")
+        if not self.limits.persist:
+            self.notes_text = text
+            return
+        try:
+            target = eco.path(self.store, self.workspace.path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+        except OSError:
+            pass  # a note is a saving, never worth failing a message for
+
+    async def eco_before(self, a: Agent, m: dict) -> None:
+        if not self.limits.eco or m.get("compact"):
+            return
+        text = m.get("send", m["text"])
+        if a.role == "manager":
+            if not m.get("report") and not text.startswith(eco.MANAGER_HINT):
+                m["send"] = eco.MANAGER_HINT + "\n\n" + text
+            return
+        if m.get("eco"):
+            return
+        self.keep_notes(a)
+        if a.session_id and (a.ctx_pct >= eco.RESET_PCT or a.ctx_tokens >= eco.RESET_TOKENS):
+            if ad := self.adapters.pop(a.id, None):
+                await ad.stop()
+                ad.proc = None  # its late "process ended" must not mark the next message as failed
+            a.session_id, a.ctx_tokens = None, 0
+            self.note(f"eco: {a.name} starts a fresh session with the project note")
+        if not a.session_id and (notes := self.project_notes()):
+            text = "Project notes from earlier work (check files before relying on them):\n" + notes + "\n\nTask:\n" + text
+        m["send"], m["eco"] = text + "\n\n" + eco.ASK, True
+
     def flush_reports(self, parent: str) -> None:
         """When no worker of this manager is busy, send it ONE combined report."""
         mgr = next((a for a in self.agents if a.name == parent and a.role == "manager"), None)
@@ -120,6 +171,10 @@ class ManagerCore:
         if not mgr or not ids:
             return
         workers = [w for w in self.agents if w.parent == parent]
+        if self.limits.eco:
+            for w in workers:
+                if w.status != "working":
+                    self.keep_notes(w)
         # an errored worker's queue will not run by itself, so it must not hold the report back
         if any(w.status == "working" or (w.queue and w.status != "error") or (w.turns == 0 and w.status == "idle")
                for w in workers):
@@ -130,4 +185,4 @@ class ManagerCore:
         self.pending[parent] = set()
         fresh = self.manager_policy.fresh_workers([w for w in workers if w.id in ids])
         if fresh:
-            self.auto_turn(mgr, build_report(fresh, self.agents, mgr))
+            self.auto_turn(mgr, build_report(fresh, self.agents, mgr, eco.REPORT_CHARS if self.limits.eco else 1200))

@@ -305,6 +305,7 @@ class Hub(ManagerCore, Base):
         a._delivering = True
         try:
             await self.manager_policy.prepare(a)
+            await self.eco_before(a, m)
             ad = self.adapter(a)
             await self.manager_policy.before(a, m, ad)
             if not ad.running:

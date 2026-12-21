@@ -151,7 +151,8 @@ def summarize(acts: list[dict]) -> str:
 REPLACEABLE = ("idle", "stopped", "error", "waiting")  # finished: a spawn with the same name replaces it
 
 
-def check_spawn(act: dict, mgr: Agent, agents: list[Agent], workspace: str | Path | None = None) -> tuple[dict | None, str]:
+def check_spawn(act: dict, mgr: Agent, agents: list[Agent], workspace: str | Path | None = None,
+                max_workers: int = MAX_WORKERS) -> tuple[dict | None, str]:
     """Validate a spawn action against the policy. Returns (Agent kwargs, "") or (None, reason)."""
     name = str(act.get("name", ""))
     backend = act.get("backend", "agy")
@@ -166,8 +167,8 @@ def check_spawn(act: dict, mgr: Agent, agents: list[Agent], workspace: str | Pat
         return None, f"spawn {name}: backend must be claude, agy or codex"
     if any(d in model.lower() for d in DENY_MODELS):
         return None, f"spawn {name}: model {model!r} is not allowed for workers (too expensive); use haiku/sonnet or gemini"
-    if sum(a.parent == mgr.name and a.status not in ("stopped", "error") for a in agents) >= MAX_WORKERS:  # finished ones are free
-        return None, f"spawn {name}: worker limit {MAX_WORKERS} reached; stop one first"
+    if sum(a.parent == mgr.name and a.status not in ("stopped", "error") for a in agents) >= max_workers:  # finished ones are free
+        return None, f"spawn {name}: worker limit {max_workers} reached; stop one first"
     if not str(act.get("task", "")).strip():
         return None, f"spawn {name}: empty task"
     base = Path(workspace or mgr.cwd).resolve()
@@ -198,13 +199,15 @@ async def run_manager_actions(host, mgr: Agent) -> list[str]:
             files = resolve(act.get("attachments", []))
             if do == "spawn":
                 workspace = getattr(host, "workspace", None)
-                kw, why = check_spawn(act, mgr, host.agents, workspace.path if workspace else None)
+                limits = getattr(host, "limits", None)
+                from .eco import MAX_WORKERS as ECO_WORKERS
+                cap = ECO_WORKERS if limits and limits.eco else MAX_WORKERS
+                kw, why = check_spawn(act, mgr, host.agents, workspace.path if workspace else None, cap)
                 if kw is None:
                     errs.append(why)
                     continue
                 if old := next((a for a in host.agents if a.name.lower() == kw["name"].lower()), None):
                     await host.remove_agent(old)  # same name as a finished agent: replace, no duplicate
-                limits = getattr(host, "limits", None)
                 if limits and limits.worktree:
                     from .core import add_worktree
                     kw["cwd"] = str(await asyncio.to_thread(add_worktree, Path(kw["cwd"]), host.store, kw["name"]))
@@ -247,13 +250,16 @@ def report_line(a: Agent, limit: int = 1200) -> str:
     if a.status in ("waiting", "error"):
         info = next((m["text"] for m in reversed(a.messages) if m["role"] == "info"), "")
         body = (info + "\n" + body).strip()
+    if len(body) > limit and limit < 1200:  # eco: the closing notes say more than the first lines do
+        from .eco import extract
+        body = extract(body) or body
     return head + ":\n  " + (body[:limit].replace("\n", "\n  ") or "(no text)")
 
 
-def build_report(workers: list[Agent], everyone: list[Agent], mgr: Agent) -> str:
+def build_report(workers: list[Agent], everyone: list[Agent], mgr: Agent, limit: int = 1200) -> str:
     total = sum(x.total_tokens for x in everyone)
     cost = sum(x.cost for x in everyone)
     tail = f"Total all agents: {total} tok, ${cost:.3f}. Your own context: {mgr.ctx_pct}%."
     if mgr.ctx_pct >= 70:
         tail += " Your context is filling up: keep replies minimal."
-    return REPORT_TAG + "\n" + "\n".join(report_line(w) for w in workers) + "\n" + tail
+    return REPORT_TAG + "\n" + "\n".join(report_line(w, limit) for w in workers) + "\n" + tail

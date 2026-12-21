@@ -167,6 +167,9 @@ class ManagerPolicy:
 
     async def maybe_compact(self, a):
         pct = self.auto_compact_pct
+        if pct and getattr(getattr(self.host, "limits", None), "eco", False) is True:
+            from .eco import COMPACT_PCT
+            pct = min(pct, COMPACT_PCT)
         if not pct or a.ctx_pct < pct:
             self.above = False
             return

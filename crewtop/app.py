@@ -64,14 +64,15 @@ LANGS = {".py": "python", ".md": "markdown", ".json": "json", ".toml": "toml", "
          ".java": "java", ".xml": "xml", ".sh": "bash"}
 PLACEHOLDER = ("  ╭──────────────────────────────╮\n  │ ✻ Welcome to crewtop!        │\n  ╰──────────────────────────────╯\n\n  Ctrl+P  open file         F4  dashboard\n  Ctrl+F  find         Ctrl+G  go to line\n  Ctrl+W  close tab       Ctrl+B  explorer\n"
                "  Ctrl+D  agent change (diff)\n\n  A file an agent writes opens here automatically.")
-COMMANDS = {"mode", "new", "stop", "resume", "clear", "help", "code", "manager", "manager-model", "compact", "rm", "open", "budget", "worktree"}
+COMMANDS = {"mode", "new", "stop", "resume", "clear", "help", "code", "manager", "manager-model", "compact", "rm", "open", "budget", "worktree", "eco"}
 CARD_H = 5  # 4 lines + blank
 # one line each for the "/" menu above the command box
 COMMAND_HELP = {
     "manager": "manager oluştur", "new": "yeni ajan aç", "stop": "ajanı durdur", "resume": "kaldığı yerden devam ettir",
     "rm": "ajanı listeden sil", "open": "dosya aç", "mode": "izin modunu değiştir", "manager-model": "manager modelini seç",
     "compact": "manager bağlamını sıkıştır", "clear": "akışı temizle", "code": "ekran düzenini değiştir",
-    "budget": "token sınırı koy (500k / off)", "worktree": "her ajana ayrı git worktree (on / off)", "help": "yardım"}
+    "budget": "token sınırı koy (500k / off)", "worktree": "her ajana ayrı git worktree (on / off)", "help": "yardım",
+    "eco": "az token harca: sıkı sınırlar + proje notu (on / off)"}
 MAX_FILES = 5000
 GIT_COLORS = {"M": YELLOW, "A": GREEN, "U": GREEN, "D": RED, "R": CYAN}
 HELP = """\
@@ -108,6 +109,7 @@ COMMANDS (type in the box)
   /mode name mode      change permission mode (for an agent that is waiting, e.g. /mode docs auto)
   /budget 500k|off     pause automatic manager work after this many tokens (this run)
   /worktree on|off     give each new worker its own git worktree and branch
+  /eco on|off          spend fewer tokens: 3 workers, 4 auto turns, fresh worker sessions with a short project note
   /clear               clear the feed               /code         change layout (F7)
 
 F4 DASHBOARD (abtop style): context/quota (claude 5h·7d, gemini), tokens, projects, table of all agents,
@@ -1287,6 +1289,16 @@ class CrewtopApp(ManagerCore, App):
                 self.say("Usage: /worktree on|off")
                 return
             self.say(f"Separate git worktree per new worker: {'on' if self.limits.worktree else 'off'}")
+        elif head == "eco":
+            if arg in ("on", "off"):
+                self.limits.eco = arg == "on"
+                self.limits.save()
+            elif arg:
+                self.say("Usage: /eco on|off")
+                return
+            self.say("Eco mod açık: en fazla 3 alt ajan, 4 otomatik tur, şişen ajan proje notuyla temiz başlar."
+                     if self.limits.eco else "Eco mod kapalı.")
+            self.refresh_ui()
         elif head == "open":
             p = (self.root / arg).resolve() if arg else None
             self.open_file(p) if p and p.is_file() else self.say("Usage: /open path/file.py")
@@ -1412,6 +1424,7 @@ class CrewtopApp(ManagerCore, App):
         a._delivering = True
         try:
             await self.manager_policy.prepare(a)
+            await self.eco_before(a, m)
             ad = self.adapter(a)
             await self.manager_policy.before(a, m, ad)
             if not ad.running:
@@ -1766,7 +1779,7 @@ class CrewtopApp(ManagerCore, App):
         work = sum(a.status == "working" for a in self.agents)
         star = SPINNER[self.spin % len(SPINNER)] if work else "✻"
         self.query_one("#top", Static).update(
-            Text.assemble((f" {star} crewtop ", f"bold {ACCENT}"), (f"│ {self.root.name} ", FG), (f"│ agents {len(self.agents)} ", MUTED), (f"({work} working) ", YELLOW if work else MUTED),
+            Text.assemble((f" {star} crewtop ", f"bold {ACCENT}"), ("│ eco " if self.limits.eco else "", GREEN), (f"│ {self.root.name} ", FG), (f"│ agents {len(self.agents)} ", MUTED), (f"({work} working) ", YELLOW if work else MUTED),
                           (f"│ tokens {fmt_tok(sum(a.total_tokens for a in self.agents))} │ cost ${sum(a.cost for a in self.agents):.3f} │ ", MUTED),
                           (time.strftime("%H:%M:%S"), FG)))
 
