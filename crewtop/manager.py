@@ -250,10 +250,13 @@ def report_line(a: Agent, limit: int = 1200) -> str:
     if a.status in ("waiting", "error"):
         info = next((m["text"] for m in reversed(a.messages) if m["role"] == "info"), "")
         body = (info + "\n" + body).strip()
-    if len(body) > limit and limit < 1200:  # eco: the closing notes say more than the first lines do
-        from .eco import extract
-        body = extract(body) or body
-    return head + ":\n  " + (body[:limit].replace("\n", "\n  ") or "(no text)")
+    notes = ""
+    if limit < 1200:  # eco: keep the answer itself; the NOTES block only matters when the answer is cut
+        from .eco import extract, without_notes
+        notes, body = extract(body), without_notes(body) or body
+    if len(body) > limit:
+        body = body[:limit] + "… (cut)" + (f"\nNotes: {notes}" if notes else "")
+    return head + ":\n  " + (body.replace("\n", "\n  ") or "(no text)")
 
 
 def build_report(workers: list[Agent], everyone: list[Agent], mgr: Agent, limit: int = 1200) -> str:

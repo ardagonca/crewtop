@@ -54,3 +54,24 @@ async def test_small_worker_keeps_its_session(tmp_path):
     m = a.add_message(role="user", text="more")
     await host.eco_before(a, m)
     assert a.session_id == "s1" and m["send"] == "more\n\n" + eco.ASK
+
+
+def test_eco_report_keeps_the_answer_not_just_the_notes():
+    from crewtop.manager import report_line
+    a = Agent(name="w")
+    a.add_message(role="user", text="check")
+    a.add_message(role="assistant", text="L47: fix this\nL92: and this\nNOTES:\n- read README only")
+    line = report_line(a, eco.REPORT_CHARS)
+    assert "L47: fix this" in line and "L92" in line and "read README only" not in line
+    a.messages[-1]["text"] = "x" * 2000 + "\nNOTES:\n- read README only"
+    line = report_line(a, eco.REPORT_CHARS)
+    assert "(cut)" in line and "Notes: read README only" in line and len(line) < 1000
+
+
+async def test_hidden_old_sessions_do_not_hide_the_getting_started_card(tmp_path):
+    from crewtop.app import CrewtopApp
+    app = CrewtopApp(demo=True, store=tmp_path, web_port=None, scenario="none")
+    async with app.run_test(size=(150, 42)):
+        app.agents.append(Agent(name="old", status="stopped"))
+        card = app.welcome().plain
+        assert "Getting started" in card and "1 old session(s) hidden" in card

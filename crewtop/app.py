@@ -1864,7 +1864,7 @@ class CrewtopApp(ManagerCore, App):
         work = sum(a.status == "working" for a in self.agents)
         star = SPINNER[self.spin % len(SPINNER)] if work else "✻"
         self.query_one("#top", Static).update(
-            Text.assemble((f" {star} crewtop ", f"bold {ACCENT}"), ("│ eco " if self.limits.eco else "", GREEN), (f"│ {self.root.name} ", FG), (f"│ agents {len(self.agents)} ", MUTED), (f"({work} working) ", YELLOW if work else MUTED),
+            Text.assemble((f" {star} crewtop ", f"bold {ACCENT}"), ("│ eco " if self.limits.eco else "", GREEN), (f"│ {self.root.name} ", FG), (f"│ agents {len(self.shown())} ", MUTED), (f"({work} working) ", YELLOW if work else MUTED),
                           (f"│ tokens {fmt_tok(sum(a.total_tokens for a in self.agents))} │ cost ${sum(a.cost for a in self.agents):.3f} │ ", MUTED),
                           (time.strftime("%H:%M:%S"), FG)))
 
@@ -1875,7 +1875,7 @@ class CrewtopApp(ManagerCore, App):
 
     def refresh_status(self) -> None:
         work = sum(a.status == "working" for a in self.agents)
-        left = f" ✻ {'♛ ' if self.manager else ''}{len(self.agents)} agents · {work} working " + (f"· web :{self.web_url.split(':')[2].split('/')[0]} F6 " if self.web_url else "")
+        left = f" ✻ {'♛ ' if self.manager else ''}{len(self.shown())} agents · {work} working " + (f"· web :{self.web_url.split(':')[2].split('/')[0]} F6 " if self.web_url else "")
         d = self.docs.get(self.file) if self.file else None
         if self.file:
             row, col = self.editor.cursor_location
@@ -1924,8 +1924,6 @@ class CrewtopApp(ManagerCore, App):
 
     def welcome(self) -> Text:
         """Shown instead of the cards while there is no agent to show."""
-        if self.agents:
-            return Text("No active agents. Press h to see old ones.", style=MUTED)
         t = Text()
         t.append("✻ Getting started\n\n", style=f"bold {ACCENT}")
         for key, what in (("F3", "create a manager to split the work"), ("❯", "type your task in the box below, Enter"),
@@ -1938,6 +1936,8 @@ class CrewtopApp(ManagerCore, App):
                        "The manager needs Antigravity or Codex." if not have & {"agy", "codex"} else "")
             if missing:
                 t.append(f"\n  ! {missing}\n    Quit and run 'crewtop setup'.", style=YELLOW)
+        if self.agents:
+            t.append(f"\n  {len(self.agents)} old session(s) hidden (h shows them).", style=MUTED)
         return t
 
     def net_line(self) -> str:

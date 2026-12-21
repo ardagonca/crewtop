@@ -14,7 +14,7 @@ MAX_AUTO_TURNS = 4
 COMPACT_PCT = 20          # manager context % that triggers a handoff
 RESET_PCT = 30            # a worker above this share of its window ...
 RESET_TOKENS = 60_000     # ... or above this many context tokens (huge windows never reach the share) starts fresh
-REPORT_CHARS = 500
+REPORT_CHARS = 800
 NOTES_CHARS = 1500        # the project note handed to a fresh session
 ASK = "End your reply with 'NOTES:' and at most 5 short lines: files touched, decisions, what is left."
 MANAGER_HINT = ("[eco mode: at most 3 workers, few self-contained tasks, short replies.]")
@@ -33,6 +33,11 @@ def extract(text: str) -> str:
         return ""
     lines = [ln.strip(" -*\t") for ln in text[found[-1].end():].splitlines()]
     return "; ".join([ln for ln in lines if ln][:5])[:400]
+
+
+def without_notes(text: str) -> str:
+    found = list(_NOTES.finditer(text))
+    return text[:found[-1].start()].strip() if found else text
 
 
 def add(text: str, entry: str, limit: int = NOTES_CHARS) -> str:

@@ -45,7 +45,7 @@ Token'ı optimize eden kurallar (manager'ın prompt'unda ve crewtop'un kodunda):
 - `/budget 500k` (ya da `2m`, `off`): crewtop açıldığından beri harcanan toplam token (cache okumaları dahil) bu sayıya ulaşınca **otomatik** manager işleri durur. Çalışmakta olan ajanlar kesilmez, senin yazdığın mesajlar gider.
 - `/eco on|off`: az token harcar. En fazla 3 alt ajan ve 4 otomatik tur; manager %20'de sıkışır; context'i büyüyen alt ajan, önceki ajanların bıraktığı kısa proje notuyla temiz oturumda başlar (`~/.crewtop/notes/`). Raporlar kısalır.
 - `/worktree on`: manager'ın açtığı her yeni alt ajan kendi `git worktree`'sinde ve `crewtop/...` branch'inde çalışır (`~/.crewtop/worktrees/`). Commit'lenmemiş değişikliklerin orada **görünmez**; sonuçları kendin inceleyip birleştirirsin, hiçbir şey otomatik silinmez.
-- İkisi de `~/.crewtop/limits.json` içinde saklanır. Aynı dosyada `"context_windows": {"gemini": 1000000}` ile context penceresini (varsayılan 200k) model bazında değiştirebilirsin; otomatik compact yüzdesi buna göre hesaplanır.
+- Bu ayarlar `~/.crewtop/limits.json` içinde saklanır. Aynı dosyada `"context_windows": {"gemini": 1000000}` ile context penceresini (varsayılan 200k) model bazında değiştirebilirsin; otomatik compact yüzdesi buna göre hesaplanır.
 
 Alt ajanlar kartlarda `↳manager` etiketiyle görünür, manager `♛` ile. `/rm done` biten alt ajanları listeden siler.
 
