@@ -2054,7 +2054,7 @@ class CrewtopApp(ManagerCore, App):
         # 1 context: token rate + per-agent context bars
         rate = [sum(c) for c in zip(*[a.rate for a in A])] if A else []
         w = max(10, q("#d-rate").size.width)
-        t = Text.assemble(("Token Rate (tahmini)  ", MUTED), (f"{fmt_tok(sum(rate[-60:]))}/min", f"bold {BLUE}"), "\n")
+        t = Text.assemble(("Token Rate (est.)  ", MUTED), (f"{fmt_tok(sum(rate[-60:]))}/min", f"bold {BLUE}"), "\n")
         t += graph(rate, w, 3)
         t.append(f"{fmt_tok(sum(a.total_tokens for a in A))} total", style=MUTED)
         q("#d-rate", Static).update(t)

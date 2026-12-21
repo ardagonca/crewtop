@@ -4,7 +4,15 @@
 
 Claude Code ajanlarını canlı izleyebildiğin ve içinden onlara mesaj yazabildiğin btop görünümlü bir TUI. Python 3.11+ ve Textual; tmux/pty/WSL gerekmez.
 
-![demo](docs/demo.svg)
+![crewtop opening](docs/splash.gif)
+
+## Ekran görüntüleri
+
+![crewtop](docs/main.png)
+
+| Komut menüsü | Kurulum ekranı |
+|---|---|
+| ![commands](docs/commands.png) | ![setup](docs/setup.png) |
 
 ## Kurulum
 
@@ -94,7 +102,7 @@ Kaydederken dosyanın satır sonu (LF/CRLF) korunur. Dosya sen açtıktan sonra 
 
 ## Dashboard (`F4`, abtop tarzı)
 
-![dashboard](docs/dash.svg)
+![dashboard](docs/dashboard.png)
 
 - **context:** tahmini output hızı (yalnızca metin; tool çağrısı token'ları sayılmaz) ve context'i en dolu 4 ajan.
 - **quota:** 5 saatlik / 7 günlük kullanım. Claude: ajanın turunda gelen `rate_limit_event` (ilk turdan önce "veri yok"). Gemini: `agy usage`, 30 sn'de bir.
