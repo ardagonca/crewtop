@@ -18,6 +18,8 @@ from textual.screen import ModalScreen
 from textual.widgets import OptionList, Static
 from textual.widgets.option_list import Option
 
+from .logo import HEIGHT, WIDTH, crew
+
 
 @dataclass(frozen=True)
 class Tool:
@@ -183,6 +185,7 @@ class SetupApp(App[str]):
     Screen {{ background: #141414; color: #d4d4d4; }}
     #page {{ height: 1fr; padding: 1 2; }}
     #welcome {{ width: 44; border: round {ACCENT}; padding: 0 1; }}
+    #mascot {{ width: {WIDTH}; height: {HEIGHT}; margin: 1 0 0 14; }}
     #logo {{ width: 62; height: 6; margin: 1 0; }}
     #checks {{ height: 3; }}
     #ask {{ margin-top: 1; }}
@@ -204,6 +207,7 @@ class SetupApp(App[str]):
     def compose(self) -> ComposeResult:
         with VerticalScroll(id="page", can_focus=False):
             yield Static(Text.assemble(("✻ ", ACCENT), ("Welcome to crewtop!", "bold")), id="welcome")
+            yield Static(crew(0), id="mascot")
             yield Static(banner(0), id="logo")
             yield Static(id="checks")
             yield Static(id="ask")
@@ -221,6 +225,7 @@ class SetupApp(App[str]):
         if len(self.screen_stack) > 1 or not self.query("#logo"):
             return
         self.query_one("#logo", Static).update(banner(self.tick))
+        self.query_one("#mascot", Static).update(crew(self.tick))
         if not self.rows:
             self.draw_checks()
 

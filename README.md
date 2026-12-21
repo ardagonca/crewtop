@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.svg" alt="crewtop mascot" width="330"></p>
+
 # crewtop
 
 Claude Code ajanlarını canlı izleyebildiğin ve içinden onlara mesaj yazabildiğin btop görünümlü bir TUI. Python 3.11+ ve Textual; tmux/pty/WSL gerekmez.

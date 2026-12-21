@@ -2437,7 +2437,9 @@ def main() -> None:
     p.add_argument("--no-web",action="store_true", help="do not serve the web panel from the terminal UI")
     p.add_argument("--host", default="127.0.0.1", help="--web bind address (default 127.0.0.1)")
     p.add_argument("--port", type=int, default=8000, help="--web port (default 8000)")
+    p.add_argument("--no-splash", action="store_true", help="start without the opening animation")
     args = p.parse_args()
+    from_setup = args.command == "setup"
     if args.command == "setup":
         from . import setup_wizard
         if setup_wizard.main() != "start":
@@ -2453,6 +2455,9 @@ def main() -> None:
     if args.web_tui:
         return serve_web(args.host, args.port, args.demo)
     if not os.environ.get("CREWTOP_CHILD"):
+        if not (from_setup or args.no_splash) and sys.stdout.isatty():
+            from .logo import SplashApp
+            SplashApp().run()  # once here, not in the child, so a reload does not replay it
         try:
             sys.exit(run_loop(sys.argv[1:]))
         except KeyboardInterrupt:
