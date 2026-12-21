@@ -44,9 +44,11 @@ from .parser import Event
 from .quota import agy_source, codex_source, fetch_agy_quota, from_windows, providers
 from .skills import expand, load as load_skills
 
-# Tokyo-Night inspired palette
-BG, PANEL, LINE, FG, MUTED = "#1a1b26", "#16161e", "#3b4261", "#c0caf5", "#8089b3"
-BLUE, GREEN, YELLOW, RED, PURPLE, CYAN, ORANGE = "#7aa2f7", "#9ece6a", "#e0af68", "#f7768e", "#bb9af7", "#7dcfff", "#ff9e64"
+# warm charcoal + one orange accent, the same look as `crewtop setup`
+BG, PANEL, LINE, FG, MUTED = "#141414", "#1c1c1c", "#55504c", "#d4d4d4", "#8a8582"
+ACCENT = "#e08a5f"
+SPINNER = "·✢✳✶✻✽✻✶✳✢"
+BLUE, GREEN, YELLOW, RED, PURPLE, CYAN, ORANGE = "#6ea8fe", "#7ec884", "#e5c07b", "#e06c75", "#b294e0", "#6cc7d6", "#d19a66"
 DOT = {"working": YELLOW, "waiting": ORANGE, "idle": GREEN, "error": RED, "stopped": MUTED}
 PALETTE = [BLUE, GREEN, YELLOW, "#f778ba", PURPLE, CYAN, RED, ORANGE]
 SPARK = "▁▂▃▄▅▆▇█"
@@ -58,7 +60,7 @@ RELOAD_CODE = 3  # exit code that makes the launcher restart the app
 LANGS = {".py": "python", ".md": "markdown", ".json": "json", ".toml": "toml", ".yml": "yaml", ".yaml": "yaml",
          ".html": "html", ".css": "css", ".js": "javascript", ".rs": "rust", ".go": "go", ".sql": "sql",
          ".java": "java", ".xml": "xml", ".sh": "bash"}
-PLACEHOLDER = ("  crewtop\n\n  Ctrl+P  open file         F4  dashboard\n  Ctrl+F  find         Ctrl+G  go to line\n  Ctrl+W  close tab       Ctrl+B  explorer\n"
+PLACEHOLDER = ("  ╭──────────────────────────────╮\n  │ ✻ Welcome to crewtop!        │\n  ╰──────────────────────────────╯\n\n  Ctrl+P  open file         F4  dashboard\n  Ctrl+F  find         Ctrl+G  go to line\n  Ctrl+W  close tab       Ctrl+B  explorer\n"
                "  Ctrl+D  agent change (diff)\n\n  A file an agent writes opens here automatically.")
 COMMANDS = {"mode", "new", "stop", "resume", "clear", "help", "code", "manager", "manager-model", "compact", "rm", "open", "budget", "worktree"}
 CARD_H = 5  # 4 lines + blank
@@ -109,13 +111,13 @@ Statuses: ● working  ● waiting (needs permission)  ● idle  ● error  ● 
 Esc closes this.
 """
 # ansi=True is what makes `ansi_default` reach the terminal as "no background" (otherwise Textual paints it opaque)
-THEME = Theme(name="crewtop", ansi=True, dark=True, primary=BLUE, secondary=CYAN, accent=PURPLE, warning=YELLOW, error=RED,
+THEME = Theme(name="crewtop", ansi=True, dark=True, primary=ACCENT, secondary=CYAN, accent=ACCENT, warning=YELLOW, error=RED,
               success=GREEN, foreground=FG, background="ansi_default", surface="ansi_default", panel="ansi_default", boost="ansi_default",
-              variables={"ansi-background": LINE, "ansi-foreground": FG, "border-blurred": LINE, "border": BLUE, "text-muted": MUTED,
-                         "block-cursor-background": BLUE, "block-cursor-foreground": BG,
+              variables={"ansi-background": LINE, "ansi-foreground": FG, "border-blurred": LINE, "border": ACCENT, "text-muted": MUTED,
+                         "block-cursor-background": ACCENT, "block-cursor-foreground": BG,
                          "input-cursor-background": FG, "input-cursor-foreground": BG, "input-cursor-text-style": "none",
                          "input-selection-background": LINE, "input-selection-foreground": FG,
-                         "scrollbar": LINE, "scrollbar-hover": MUTED, "scrollbar-active": BLUE, "scrollbar-background": "ansi_default",
+                         "scrollbar": LINE, "scrollbar-hover": MUTED, "scrollbar-active": ACCENT, "scrollbar-background": "ansi_default",
                          "scrollbar-background-hover": "ansi_default", "scrollbar-background-active": "ansi_default",
                          "scrollbar-corner-color": "ansi_default"})
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", ".pytest_cache"}
@@ -805,37 +807,37 @@ class CrewtopApp(ManagerCore, App):
     #top {{ height: 1; background: ansi_default; color: {MUTED}; }}
     #toolbar {{ height: 1; background: ansi_default; }}
     #toolbar Button {{ margin-right: 1; min-width: 0; }}
-    #status {{ height: 1; background: {BLUE}; color: {BG}; }}
+    #status {{ height: 1; background: {ACCENT}; color: {BG}; }}
     #main {{ height: 1fr; }}
-    #explorer {{ width: 24; border: round {LINE}; border-title-color: {PURPLE}; background: ansi_default; }}
+    #explorer {{ width: 24; border: round {LINE}; border-title-color: {ACCENT}; background: ansi_default; }}
     #tree {{ background: ansi_default; color: {FG}; scrollbar-size: 0 1; }}
     #center {{ width: 1fr; }}
     #tabbar {{ height: 1; background: ansi_default; overflow: hidden; }}
     #crumbs {{ height: 1; color: {MUTED}; background: ansi_default; padding: 0 1; }}
-    #editor {{ height: 1fr; border: round {LINE}; border-title-color: {PURPLE}; }}
-    #diffbox {{ height: 1fr; border: round {ORANGE}; border-title-color: {ORANGE}; background: ansi_default; display: none; }}
+    #editor {{ height: 1fr; border: round {LINE}; border-title-color: {ACCENT}; }}
+    #diffbox {{ height: 1fr; border: round {LINE}; border-title-color: {ACCENT}; background: ansi_default; display: none; }}
     #side {{ width: 46; }}
-    #cardsbox {{ height: 45%; border: round {LINE}; border-title-color: {GREEN}; background: ansi_default; }}
-    #feed {{ height: 1fr; border: round {LINE}; border-title-color: {BLUE}; padding: 0 1; background: ansi_default; }}
-    #msg {{ height: auto; min-height: 3; max-height: 9; border: round {LINE}; border-title-color: {YELLOW}; background: ansi_default; }}
+    #cardsbox {{ height: 45%; border: round {LINE}; border-title-color: {ACCENT}; background: ansi_default; }}
+    #feed {{ height: 1fr; border: round {LINE}; border-title-color: {ACCENT}; padding: 0 1; background: ansi_default; }}
+    #msg {{ height: auto; min-height: 3; max-height: 9; border: round {LINE}; border-title-color: {ACCENT}; background: ansi_default; }}
     #usage {{ height: 8; }}
-    #graph {{ width: 1fr; border: round {LINE}; border-title-color: {GREEN}; background: ansi_default; }}
-    #breakdown {{ height: 100%; width: 44; border: round {LINE}; border-title-color: {YELLOW}; background: ansi_default; }}
-    #all {{ height: 100%; width: 42; border: round {LINE}; border-title-color: {BLUE}; background: ansi_default; }}
-    #office {{ display: none; width: 35%; border: round {LINE}; border-title-color: {GREEN}; background: ansi_default; }}
+    #graph {{ width: 1fr; border: round {LINE}; border-title-color: {ACCENT}; background: ansi_default; }}
+    #breakdown {{ height: 100%; width: 44; border: round {LINE}; border-title-color: {ACCENT}; background: ansi_default; }}
+    #all {{ height: 100%; width: 42; border: round {LINE}; border-title-color: {ACCENT}; background: ansi_default; }}
+    #office {{ display: none; width: 35%; border: round {LINE}; border-title-color: {ACCENT}; background: ansi_default; }}
     #main.office #office {{ display: block; }}
     #dash {{ display: none; height: 1fr; }}
     #main.dash #dash {{ display: block; }}
     #main.dash #explorer, #main.dash #center, #main.dash #side {{ display: none; }}
-    #d-ctx {{ height: 7; border: round {BLUE}; border-title-color: {BLUE}; background: ansi_default; }}
+    #d-ctx {{ height: 7; border: round {LINE}; border-title-color: {ACCENT}; background: ansi_default; }}
     #d-rate {{ width: 1fr; }}
     #d-ctxbars {{ width: 58; }}
     #d-mid {{ height: 8; }}
-    #d-quota {{ height: 100%; width: 1fr; border: round {BLUE}; border-title-color: {BLUE}; background: ansi_default; }}
-    #d-tok {{ height: 100%; width: 1fr; border: round {PURPLE}; border-title-color: {PURPLE}; background: ansi_default; }}
-    #d-proj {{ height: 100%; width: 1fr; border: round {PURPLE}; border-title-color: {PURPLE}; background: ansi_default; }}
-    #d-sess {{ height: auto; min-height: 5; max-height: 45%; border: round {ORANGE}; border-title-color: {ORANGE}; background: ansi_default; }}
-    #d-detail {{ height: 1fr; border: round {LINE}; border-title-color: {CYAN}; background: ansi_default; }}
+    #d-quota {{ height: 100%; width: 1fr; border: round {LINE}; border-title-color: {ACCENT}; background: ansi_default; }}
+    #d-tok {{ height: 100%; width: 1fr; border: round {LINE}; border-title-color: {ACCENT}; background: ansi_default; }}
+    #d-proj {{ height: 100%; width: 1fr; border: round {LINE}; border-title-color: {ACCENT}; background: ansi_default; }}
+    #d-sess {{ height: auto; min-height: 5; max-height: 45%; border: round {LINE}; border-title-color: {ACCENT}; background: ansi_default; }}
+    #d-detail {{ height: 1fr; border: round {LINE}; border-title-color: {ACCENT}; background: ansi_default; }}
     #d-head {{ height: 2; }}
     #d-kids {{ width: 42; }}
     #d-tl {{ width: 1fr; }}
@@ -843,9 +845,9 @@ class CrewtopApp(ManagerCore, App):
     #main.agents #side {{ width: 1fr; }}
     #main.zen #explorer, #main.zen #side {{ display: none; }}
     #main.noexp #explorer {{ display: none; }}
-    #msg:focus, #editor:focus, #tree:focus, #cardsbox:focus-within, #feed:focus-within {{ border: round {BLUE}; }}
+    #msg:focus, #editor:focus, #tree:focus, #cardsbox:focus-within, #feed:focus-within {{ border: round {ACCENT}; }}
     .msg {{ height: auto; margin-bottom: 1; padding: 0 1; border-left: thick {MUTED}; }}
-    .user {{ border-left: thick {CYAN}; }}
+    .user {{ border-left: thick {ACCENT}; }}
     .info {{ border-left: thick {ORANGE}; }}
     .error {{ border-left: thick {RED}; }}
     .assistant Markdown {{ padding: 0; margin: 0; background: ansi_default; }}
@@ -854,7 +856,7 @@ class CrewtopApp(ManagerCore, App):
     CollapsibleTitle {{ color: {YELLOW}; background: ansi_default; padding: 0 1; }}
     .toolerr CollapsibleTitle {{ color: {RED}; }}
     ModalScreen {{ align: center middle; }}
-    .dlg {{ width: 70; height: auto; max-height: 96%; overflow-y: auto; border: round {BLUE}; background: ansi_default; padding: 1 2; }}
+    .dlg {{ width: 70; height: auto; max-height: 96%; overflow-y: auto; border: round {ACCENT}; background: ansi_default; padding: 1 2; }}
     .wide {{ width: 110; }}
     .dlg Horizontal {{ height: auto; }}
     #hits {{ height: 16; background: ansi_default; }}
@@ -884,6 +886,7 @@ class CrewtopApp(ManagerCore, App):
     def __init__(self, demo: bool = False, store: Path = STORE, scenario: str = "team", web_port: int | None = None):
         super().__init__()
         self.register_theme(THEME)
+        self.spin = 0
         self.theme = "crewtop"
         self.demo, self.store, self.scenario = demo, store, scenario
         self.limits = Limits(store, persist=not demo)
@@ -1036,12 +1039,13 @@ class CrewtopApp(ManagerCore, App):
                            ("#editor", "editor"), ("#diffbox", "± agent change"), ("#breakdown", "▮ usage (total)"),
                            ("#all", "tokens / agent"), ("#d-ctx", "¹context"), ("#d-quota", "²quota"), ("#d-tok", "³tokens"),
                            ("#d-proj", "⁴projects"), ("#d-sess", "⁵sessions  (alt+↑↓ / click: select)"), ("#d-detail", "selected agent"),
-                           ("#msg", "command  (manager delegates · @name task · @all everyone · Enter send · Shift+Enter newline)")):
+                           ("#msg", "❯ command  (manager delegates · @name task · @all everyone · Enter send · Shift+Enter newline)")):
             self.query_one(sel).border_title = title
+        self.set_interval(0.15, self.spin_star)
         base = TextAreaTheme.get_builtin_theme("vscode_dark")  # same colours, but no background → the terminal shows through
         ed = self.query_one("#editor", TextArea)
         ed.register_theme(TextAreaTheme(name="clear", base_style=Style(color="#cccccc"), gutter_style=Style(color="#6e7681"),
-                                        cursor_line_style=Style(bgcolor="#24283b"), cursor_line_gutter_style=Style(color="#cccccc", bgcolor="#24283b"),
+                                        cursor_line_style=Style(bgcolor="#262220"), cursor_line_gutter_style=Style(color="#cccccc", bgcolor="#262220"),
                                         selection_style=base.selection_style, cursor_style=base.cursor_style, syntax_styles=base.syntax_styles))
         ed.theme = "clear"
         self.skills = load_skills(self.store)
@@ -1620,11 +1624,7 @@ class CrewtopApp(ManagerCore, App):
         working = any(a.status == "working" for a in A)  # running tool timers tick every second
         if force:
             self._snaps.clear()
-        work = sum(a.status == "working" for a in self.agents)
-        self.query_one("#top", Static).update(
-            Text.assemble((" ◆ crewtop ", f"bold {BLUE}"), (f"│ {self.root.name} ", FG), (f"│ agents {len(self.agents)} ", MUTED), (f"({work} working) ", YELLOW if work else MUTED),
-                          (f"│ tokens {fmt_tok(sum(a.total_tokens for a in self.agents))} │ cost ${sum(a.cost for a in self.agents):.3f} │ ", MUTED),
-                          (time.strftime("%H:%M:%S"), FG)))
+        self.draw_top()
         clocks = tuple(fmt_dur(time.time() - a.created) for a in A)
         if self._changed("cards", (self.show_stopped, state, rates, self.query_one("#cards").size.width, clocks)):
             self.refresh_cards()
@@ -1637,9 +1637,22 @@ class CrewtopApp(ManagerCore, App):
                                   sec if working or self.quota_at else 0)):
             self.refresh_dash()
 
+    def draw_top(self) -> None:
+        work = sum(a.status == "working" for a in self.agents)
+        star = SPINNER[self.spin % len(SPINNER)] if work else "✻"
+        self.query_one("#top", Static).update(
+            Text.assemble((f" {star} crewtop ", f"bold {ACCENT}"), (f"│ {self.root.name} ", FG), (f"│ agents {len(self.agents)} ", MUTED), (f"({work} working) ", YELLOW if work else MUTED),
+                          (f"│ tokens {fmt_tok(sum(a.total_tokens for a in self.agents))} │ cost ${sum(a.cost for a in self.agents):.3f} │ ", MUTED),
+                          (time.strftime("%H:%M:%S"), FG)))
+
+    def spin_star(self) -> None:
+        if len(self.screen_stack) == 1 and any(a.status == "working" for a in self.agents):
+            self.spin += 1
+            self.draw_top()
+
     def refresh_status(self) -> None:
         work = sum(a.status == "working" for a in self.agents)
-        left = f" ◆ {'♛ ' if self.manager else ''}{len(self.agents)} agents · {work} working " + (f"· web :{self.web_url.split(':')[2].split('/')[0]} F6 " if self.web_url else "")
+        left = f" ✻ {'♛ ' if self.manager else ''}{len(self.agents)} agents · {work} working " + (f"· web :{self.web_url.split(':')[2].split('/')[0]} F6 " if self.web_url else "")
         d = self.docs.get(self.file) if self.file else None
         if self.file:
             row, col = self.editor.cursor_location
