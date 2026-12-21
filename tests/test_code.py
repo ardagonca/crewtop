@@ -105,7 +105,7 @@ async def test_active_tab_visible_and_clickable_when_narrow(tmp_path):
             await open_in(app, pilot, tmp_path / f"long_name_{i}.py", "x\n")
         bar = app.query_one("#tabbar")
         start, end, _, p = next(s for s in bar.spans if s[3] == app.file)
-        assert bar.render().plain[start:end].strip().startswith("long_name_7.py") and end <= bar.size.width
+        assert bar.render().plain[start:end].strip().startswith("py long_name_7.py") and end <= bar.size.width
         first = bar.spans[0]
         await pilot.click("#tabbar", offset=(first[0] + 2, 0))
         assert app.file == first[3]

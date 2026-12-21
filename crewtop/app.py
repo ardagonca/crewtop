@@ -120,6 +120,19 @@ THEME = Theme(name="crewtop", ansi=True, dark=True, primary=ACCENT, secondary=CY
                          "scrollbar": LINE, "scrollbar-hover": MUTED, "scrollbar-active": ACCENT, "scrollbar-background": "ansi_default",
                          "scrollbar-background-hover": "ansi_default", "scrollbar-background-active": "ansi_default",
                          "scrollbar-corner-color": "ansi_default"})
+# file-type badges for the explorer, tabs and breadcrumbs (plain text: emoji turn into boxes on many Windows consoles)
+BADGES = {".py": ("py", BLUE), ".js": ("js", YELLOW), ".ts": ("ts", BLUE), ".json": ("{}", YELLOW), ".jsonl": ("{}", YELLOW),
+          ".md": ("M↓", CYAN), ".html": ("<>", ORANGE), ".css": ("#", PURPLE), ".toml": ("⚙", MUTED), ".yml": ("⚙", PURPLE),
+          ".yaml": ("⚙", PURPLE), ".sh": ("$", GREEN), ".sql": ("db", RED), ".svg": ("◇", ORANGE), ".png": ("▣", PURPLE),
+          ".jpg": ("▣", PURPLE), ".txt": ("≡", MUTED)}
+
+
+def badge(name: str) -> tuple[str, str]:
+    """(3-cell mark, colour) for a file name."""
+    text, color = BADGES.get(Path(name).suffix.lower(), ("·", MUTED))
+    return text.ljust(3), color
+
+
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", ".pytest_cache"}
 
 
@@ -401,6 +414,7 @@ class TabBar(Static):
             on = p == active
             is_dirty = dirty if on else d.text != d.saved
             seg = Text(" ")
+            seg.append(*badge(p.name))
             seg.append(p.name, style=f"bold {FG}" if on else MUTED)
             if d.by:
                 seg.append(f" ✎{d.by[0]}", style=d.by[1])
@@ -409,9 +423,9 @@ class TabBar(Static):
             seg.append("×", style=RED if on else LINE)
             seg.append(" ")
             if on:
-                seg.stylize(f"on {LINE}")
+                seg.stylize("on #2d2d2d")
             t.append_text(seg)
-            t.append("│", style=LINE)
+            t.append(" ")
             self.spans.append((x, x + len(seg.plain), close_x, p))
             x += len(seg.plain) + 1
         # too many tabs: scroll left ones out so the active tab is always visible
@@ -433,12 +447,19 @@ class FileTree(DirectoryTree):
     """Explorer with VS Code-style markers: git status letters and ✎ for files an agent edited."""
 
     marks: dict[Path, tuple[str, str]] = {}
+    ICON_NODE, ICON_NODE_EXPANDED, ICON_FILE = "› ", "⌄ ", ""
+
+    def on_mount(self) -> None:
+        self.show_root = False  # the folder name is the header above the tree
+        self.guide_depth = 2
 
     def filter_paths(self, paths):
         return [p for p in paths if p.name not in SKIP_DIRS and not p.name.endswith(".egg-info")]
 
     def render_label(self, node, base_style, style):
         label = super().render_label(node, base_style, style)
+        if not node.allow_expand:
+            label = Text.assemble(badge(str(node._label)), label)
         if node.data is not None and (m := self.marks.get(Path(os.path.abspath(node.data.path)))):
             label.append(f" {m[0]}", style=f"bold {m[1]}")
         return label
@@ -809,12 +830,20 @@ class CrewtopApp(ManagerCore, App):
     #toolbar Button {{ margin-right: 1; min-width: 0; }}
     #status {{ height: 1; background: {ACCENT}; color: {BG}; }}
     #main {{ height: 1fr; }}
-    #explorer {{ width: 24; border: round {LINE}; border-title-color: {ACCENT}; background: ansi_default; }}
-    #tree {{ background: ansi_default; color: {FG}; scrollbar-size: 0 1; }}
+    #explorer {{ width: 28; border-right: solid {LINE}; background: ansi_default; }}
+    #explorer-head {{ height: 1; padding: 0 2; color: {MUTED}; text-style: bold; }}
+    #explorer-root {{ height: 1; padding: 0 1; color: {FG}; text-style: bold; background: #262626; }}
+    #tree {{ background: ansi_default; color: {FG}; scrollbar-size: 0 1; padding: 0 0 0 1; }}
+    #tree > .tree--guides, #tree:focus > .tree--guides {{ color: {LINE}; }}
+    #tree > .tree--guides-hover, #tree > .tree--guides-selected {{ color: {MUTED}; }}
+    #tree > .tree--cursor, #tree:focus > .tree--cursor {{ background: #37373d; color: {FG}; text-style: none; }}
+    #tree > .directory-tree--folder, #tree > .directory-tree--file {{ text-style: none; }}
+    #tree > .directory-tree--extension {{ text-style: none; }}
+    #tree > .directory-tree--hidden {{ color: {MUTED}; text-style: none; }}
     #center {{ width: 1fr; }}
     #tabbar {{ height: 1; background: ansi_default; overflow: hidden; }}
-    #crumbs {{ height: 1; color: {MUTED}; background: ansi_default; padding: 0 1; }}
-    #editor {{ height: 1fr; border: round {LINE}; border-title-color: {ACCENT}; }}
+    #crumbs {{ height: 1; color: {MUTED}; background: ansi_default; padding: 0 1; border-bottom: none; }}
+    #editor {{ height: 1fr; border: none; padding: 0; }}
     #diffbox {{ height: 1fr; border: round {LINE}; border-title-color: {ACCENT}; background: ansi_default; display: none; }}
     #side {{ width: 46; }}
     #cardsbox {{ height: 45%; border: round {LINE}; border-title-color: {ACCENT}; background: ansi_default; }}
@@ -845,7 +874,7 @@ class CrewtopApp(ManagerCore, App):
     #main.agents #side {{ width: 1fr; }}
     #main.zen #explorer, #main.zen #side {{ display: none; }}
     #main.noexp #explorer {{ display: none; }}
-    #msg:focus, #editor:focus, #tree:focus, #cardsbox:focus-within, #feed:focus-within {{ border: round {ACCENT}; }}
+    #msg:focus, #cardsbox:focus-within, #feed:focus-within {{ border: round {ACCENT}; }}
     .msg {{ height: auto; margin-bottom: 1; padding: 0 1; border-left: thick {MUTED}; }}
     .user {{ border-left: thick {ACCENT}; }}
     .info {{ border-left: thick {ORANGE}; }}
@@ -864,7 +893,7 @@ class CrewtopApp(ManagerCore, App):
     /* small terminals (Windows Terminal opens at 120x30): give the room to the editor / session table */
     .-short #usage, .-short #d-ctx {{ display: none; }}
     .-short .dlg {{ padding: 0 1; max-height: 100%; }}
-    .-narrow #explorer {{ width: 20; }}
+    .-narrow #explorer {{ width: 24; }}
     .-narrow #side {{ width: 38; }}
     .-tiny #explorer, .-mini #explorer {{ display: none; }}
     .-mini #side {{ display: none; }}  /* F7 shows the agents */
@@ -924,10 +953,14 @@ class CrewtopApp(ManagerCore, App):
         self._snaps: dict[str, tuple] = {}  # last rendered snapshot per tick-refreshed section
 
     # -- helpers
+    def show_root_name(self) -> None:
+        self.query_one("#explorer-root", Static).update(Text(f"⌄ {self.root.name.upper()}", no_wrap=True, overflow="ellipsis"))
+
     def workspace_switched(self) -> None:
         self.root = self.workspace.path
         try:
             self.query_one("#tree", FileTree).path = str(self.root)
+            self.show_root_name()
         except NoMatches:
             pass
         self.refresh_ui()
@@ -992,7 +1025,7 @@ class CrewtopApp(ManagerCore, App):
         with Horizontal(id="toolbar"):
             for i, label, var in (("new", "＋ Agent F2", "success"), ("mgr", "♛ Manager F3", "warning"),
                                   ("quick_open", "⌕ Open ^P", "primary"), ("diff", "± Diff ^D", "default"),
-                                  ("office", "▣ Office o", "default"), ("reload", "⟳ Reload ^R", "default"), ("stop", "■ Stop", "error"), ("rm", "✕ Remove", "error"), ("dash", "▦ Dashboard F4", "primary"), ("layout", "▥ Layout F7", "default"), ("save", "▤ Save ^S", "default"),
+                                  ("reload", "⟳ Reload ^R", "default"), ("stop", "■ Stop", "error"), ("rm", "✕ Remove", "error"), ("dash", "▦ Dashboard F4", "primary"), ("layout", "▥ Layout F7", "default"), ("save", "▤ Save ^S", "default"),
                                   ("help", "? Help F1", "default")):
                 yield TB(label, id=f"b-{i}", variant=var, compact=True)
         with Horizontal(id="main"):
@@ -1012,6 +1045,8 @@ class CrewtopApp(ManagerCore, App):
                         yield Static(id="d-kids")
                         yield Static(id="d-tl")
             with Vertical(id="explorer"):
+                yield Static("EXPLORER", id="explorer-head")
+                yield Static(id="explorer-root")
                 yield FileTree(str(self.root), id="tree")
             with Vertical(id="center"):
                 yield TabBar(id="tabbar")
@@ -1035,13 +1070,14 @@ class CrewtopApp(ManagerCore, App):
         self.call_after_refresh(self.show_tabs)  # which tabs fit depends on the width
 
     def on_mount(self) -> None:
-        for sel, title in (("#explorer", "▤ explorer"), ("#cardsbox", "◈ agents"), ("#feed", "✦ live feed"), ("#office", "▣ office"),
+        for sel, title in (("#cardsbox", "◈ agents"), ("#feed", "✦ live feed"), ("#office", "▣ office"),
                            ("#editor", "editor"), ("#diffbox", "± agent change"), ("#breakdown", "▮ usage (total)"),
                            ("#all", "tokens / agent"), ("#d-ctx", "¹context"), ("#d-quota", "²quota"), ("#d-tok", "³tokens"),
                            ("#d-proj", "⁴projects"), ("#d-sess", "⁵sessions  (alt+↑↓ / click: select)"), ("#d-detail", "selected agent"),
                            ("#msg", "❯ command  (manager delegates · @name task · @all everyone · Enter send · Shift+Enter newline)")):
             self.query_one(sel).border_title = title
         self.set_interval(0.15, self.spin_star)
+        self.show_root_name()
         base = TextAreaTheme.get_builtin_theme("vscode_dark")  # same colours, but no background → the terminal shows through
         ed = self.query_one("#editor", TextArea)
         ed.register_theme(TextAreaTheme(name="clear", base_style=Style(color="#cccccc"), gutter_style=Style(color="#6e7681"),
@@ -1430,7 +1466,11 @@ class CrewtopApp(ManagerCore, App):
             parts = self.file.relative_to(self.root).parts
         else:
             parts = self.file.parts[-3:] if self.file else ("—",)
-        self.query_one("#crumbs", Static).update(Text(" " + " › ".join(parts), style=MUTED))
+        crumbs = Text(" " + "".join(f"{part} › " for part in parts[:-1]), style=MUTED)
+        if self.file:
+            crumbs.append(*badge(parts[-1]))
+        crumbs.append(parts[-1], style=FG if self.file else MUTED)
+        self.query_one("#crumbs", Static).update(crumbs)
         self.editor.border_title = Content(f"{self.file.name if self.file else 'editor'}{' ●' if self.dirty else ''}")
         self.refresh_status()
 
