@@ -1021,6 +1021,11 @@
 
   function renderBars() {
     var list = Array.from(state.agents.values()).filter(function (a) { return normalizeStatus(a.status) !== 'stopped'; });
+    var signature = JSON.stringify([state.agentsLoaded, list.map(function (a) {
+      return [a.name, a.status, totalTokens(a.tokens)];
+    })]);
+    if (dom.htopBars.signature === signature) return;
+    dom.htopBars.signature = signature;
     var max = list.reduce(function (m, a) { return Math.max(m, totalTokens(a.tokens)); }, 0);
     dom.htopBars.textContent = '';
     if (!list.length) {
@@ -1222,6 +1227,20 @@
     return { row: row, detail: detail, btn: btn, dot: dot, unreadEl: unreadEl, providerEl: providerEl, stateEl: stateEl, taskEl: taskEl, usageEl: usageEl, meter: meter, meterFill: meterFill, sig: '' };
   }
 
+  // Apply socket state immediately, but share one paint across a burst of events.
+  var sidebarFrame = 0;
+  var headerDirty = false;
+  function scheduleSidebar(updateHeader) {
+    headerDirty = headerDirty || updateHeader;
+    if (sidebarFrame) return;
+    sidebarFrame = window.requestAnimationFrame(function () {
+      sidebarFrame = 0;
+      renderSidebar();
+      if (headerDirty) renderActiveHeader();
+      headerDirty = false;
+    });
+  }
+
   function renderSidebar() {
     if (state.view === 'usage') renderBars();
     var agents = Array.from(state.agents.values());
@@ -1307,6 +1326,7 @@
       }
       if (entry.sig !== sig) {
         entry.sig = sig;
+        entry.row.dataset.status = status;
         entry.btn.classList.toggle('is-selected', isSelected);
         entry.btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
         entry.btn.setAttribute('aria-label', name + ', ' + statusLabel(status) + ', provider ' + (agent.backend || 'unknown') + ', ' + formatCompactNumber(tok) + ' tokens' + (unread ? ', ' + unread + ' unread messages' : ''));
@@ -1327,7 +1347,6 @@
         entry.usageEl.textContent = formatCompactNumber(tok) + ' tokens · ' + (costStr === '-' ? '-' : costStr + ' estimated');
         entry.meterFill.style.width = pct + '%';
       }
-      entry.row.dataset.status = status;
       renderDetail(entry.detail, agent);
       if (entry.row.previousElementSibling !== expectedAfter) {
         expectedAfter.insertAdjacentElement('afterend', entry.row);
@@ -2333,7 +2352,7 @@
       if (fresh) {
         state.unread.set(name, (state.unread.get(name) || 0) + 1);
         if (name === MANAGER_KEY) renderManager();
-        else renderSidebar();
+        else scheduleSidebar(false);
       }
       return;
     }
@@ -2730,6 +2749,7 @@
 
     try {
       await loadFeed(name);
+      markPanelReady();
     } catch (err) {
       if (!(err instanceof AuthError)) {
         if (state.selected === name && !(state.feeds.get(name) || []).length) showFeedState('Could not load messages. ' + err.message, false, name);
@@ -2782,6 +2802,25 @@
     refreshDecisions();
   }
 
+  // Wait for a paint after both the selected feed and socket are usable.
+  var readyPending = false;
+  function panelUsable() {
+    return state.agentsLoaded && state.selected && state.feeds.has(state.selected) &&
+      dom.chatFeed.getAttribute('aria-busy') === 'false' && !dom.composerInput.disabled &&
+      state.ws?.readyState === WebSocket.OPEN && !state.disconnected && !state.unauthorized;
+  }
+
+  function markPanelReady() {
+    if (readyPending || !panelUsable()) return;
+    readyPending = true;
+    window.requestAnimationFrame(function () {
+      window.requestAnimationFrame(function () {
+        if (panelUsable()) performance.mark('panel-ready');
+        else readyPending = false;
+      });
+    });
+  }
+
   function connectWebSocket() {
     if (state.unauthorized) return;
     if (state.ws && (state.ws.readyState === WebSocket.OPEN || state.ws.readyState === WebSocket.CONNECTING)) {
@@ -2823,6 +2862,7 @@
       state.wsHasConnectedOnce = true;
       state.wsAttempt = 0;
       setWsPill('open', 'Live');
+      markPanelReady();
     });
 
     ws.addEventListener('message', function (ev) {
@@ -2861,6 +2901,7 @@
     setWsPill('connecting', 'Reconnecting');
     setDisconnected(true);
     retrySocket.disabled = false;
+    if (document.hidden) return;
     var deadline = Date.now() + delay;
     function tick() {
       offlineText.textContent = 'Disconnected. Retrying in ' + Math.max(1, Math.ceil((deadline - Date.now()) / 1000)) + 's.';
@@ -2870,7 +2911,7 @@
     countdown = window.setInterval(tick, 1000);
     state.wsReconnectTimer = window.setTimeout(function () {
       state.wsReconnectTimer = null;
-      connectWebSocket();
+      if (!document.hidden) connectWebSocket();
     }, delay);
   }
 
@@ -2913,12 +2954,10 @@
       state.agents.set(name, updated);
       if (!state.selected) {
         selectAgent(name, true);
+        return;
       }
-      renderSidebar();
-      if (state.selected === name) {
-        if (updated.status !== 'working') finishTail(name);
-        renderActiveHeader();
-      }
+      if (state.selected === name && updated.status !== 'working') finishTail(name);
+      scheduleSidebar(state.selected === name);
       return;
     }
 
@@ -4264,6 +4303,7 @@
     }
   }
 
+  var deferredFeedRefresh = null;
   async function handleSendMessage(e) {
     e.preventDefault();
     if (!state.selected || dom.composerSendBtn.disabled || state.sending.has(state.selected)) return;
@@ -4320,7 +4360,8 @@
         window.setTimeout(function () {
           var current = state.feeds.get(target) || [];
           if (current.length === beforeLen && state.selected === target && !state.unauthorized) {
-            loadFeed(target).catch(function () {});
+            if (document.hidden) deferredFeedRefresh = target;
+            else loadFeed(target).catch(function () {});
           }
         }, 900);
       }
@@ -4803,9 +4844,25 @@
 
     document.addEventListener('visibilitychange', function () {
       syncBackgroundTimers();
-      if (!document.hidden && !state.unauthorized) {
-        if (state.view === 'usage') tickClock();
-        if (!quota.hidden && quota.providers) renderQuota();
+      if (document.hidden) {
+        window.clearInterval(countdown);
+        window.clearTimeout(state.wsReconnectTimer);
+        state.wsReconnectTimer = null;
+        return;
+      }
+      if (state.unauthorized || state.bootstrapping) return;
+      var target = deferredFeedRefresh;
+      deferredFeedRefresh = null;
+      if (state.disconnected) {
+        connectWebSocket();
+        return;
+      }
+      if (target && target === state.selected) loadFeed(target).catch(function () {});
+      loadQuota();
+      loadStats();
+      if (state.view === 'usage') {
+        tickClock();
+        loadUsage().catch(function () {});
       }
     });
     dom.jumpLatestBtn.addEventListener('click', function () {
