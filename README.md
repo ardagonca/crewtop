@@ -164,10 +164,11 @@ Press **Office** in the web panel (a tab on phones) to see the crew in an isomet
 
 ![agent office](docs/office.png)
 
-- Working agents type at their desks, and idle ones get coffee, sit on the sofa or play the arcade machine.
+- Every worker has a cubicle in its own colour, and the manager has a glass office. Working agents type at their desks.
+- Idle agents go to the cafe, the library, the lounge, the arcade machines or the table tennis table.
 - An agent that needs permission raises a hand, and one with an error sits under a rain cloud.
 - Speech bubbles show the latest task or reply. The board on the wall sorts everyone into idle, working and needs attention.
-- Click an agent for its status, tokens and task, and to open its chat.
+- Click an agent for its status, tokens and task, and to open its chat. Scroll or pinch to zoom, drag to look around.
 
 It is drawn in the browser without image files or libraries, and stops completely while closed.
 
