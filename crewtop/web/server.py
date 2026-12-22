@@ -112,9 +112,11 @@ def permission_view(a: Agent) -> dict:
             "allow_disabled_reason": None if mode else "No safe permission step is available."}
 
 
-def view(a: Agent) -> dict:
+def view(a: Agent, limit: int = 0) -> dict:
     task = next((m["text"] for m in a.messages if m["role"] == "user" and not m.get("report")), "")
     return {**permission_view(a), "name": a.name, "backend": a.backend, "model": a.model, "mode": a.permission_mode, "cwd": a.cwd, "status": a.status,
+            "agent_limit": limit, "limit_paused": a.limit_paused, "limit_warned": a.limit_warned,
+            "limit_at": a.limit_start + limit if limit else 0, "queued": len(a.queue),
             "tokens": a.total_tokens, "cost": None if a.backend in NO_COST else a.cost, "task": task, "color": agent_color(a.name)}
 
 
@@ -132,7 +134,7 @@ def new_spec(d: dict, cwd: str, agents: list[Agent]) -> tuple[dict, Agent | None
     if not folder.is_dir():
         raise ValueError("cwd is not a folder")
     old = next((a for a in agents if a.name.lower() == name.lower()), None)
-    if old and (old.role == "manager" or old.status not in REPLACEABLE):
+    if old and (old.role == "manager" or old.limit_paused or old.status not in REPLACEABLE):
         raise ValueError("name exists and is still active")
     return dict(name=name, backend=backend, model=str(d.get("model") or ""), permission_mode=mode, cwd=str(folder.resolve()), status="idle"), old
 
@@ -188,7 +190,8 @@ class Base:
             self.quota = Quota(self.claude_quota, demo=self.demo)
         return await self.quota.get()
 
-    view = staticmethod(view)
+    def view(self, a: Agent) -> dict:
+        return view(a, self.limits.agent_limit if a.role != "manager" else 0)
 
     def find(self, name: str) -> Agent | None:
         return next((a for a in self.agents if a.name.lower() == name.lower()), None)
@@ -284,6 +287,8 @@ class Hub(ManagerCore, Base):
         log_event(a, ev, before)
         if a not in self.agents:
             return
+        if ev.kind == "result":
+            self.check_agent_limit(a)
         if m is not None:
             i = next(i for i in range(len(a.messages) - 1, -1, -1) if a.messages[i] is m)
             for it in item(i, m):
@@ -295,8 +300,8 @@ class Hub(ManagerCore, Base):
             return
         if ev.kind in ("result", "exit"):
             self.save(a)
-            if ev.kind == "result" and a.queue and a.status != "error":
-                self.spawn(self.deliver(a, a.queue.pop(0)))
+            if ev.kind == "result":
+                self.next_task(a)
         if ev.kind == "result" and a.role == "manager" and a.status != "error":
             a._manager_actions = True
             self.spawn(self.run_actions(a))
@@ -314,12 +319,9 @@ class Hub(ManagerCore, Base):
         if (sent := expand(text, load_skills(self.store))) is not None:  # "/review ..." → skill prompt
             m["send"] = sent
         self.emit({"type": "message", "name": a.name, "msg": item(len(a.messages) - 1, m)[0]})
-        if a.status == "working" or self.manager_policy.busy(a):
-            a.queue.append(m)
+        if (m := self.queue_task(a, m)) is None:
+            self.emit({"type": "agent", "agent": self.view(a)})
             return
-        if a.queue:  # left over from a failed turn: keep the order
-            a.queue.append(m)
-            m = a.queue.pop(0)
         await self.deliver(a, m)
 
     async def deliver(self, a: Agent, m: dict) -> None:
@@ -345,7 +347,7 @@ class Hub(ManagerCore, Base):
             a._delivering = False
 
     async def stop_agent(self, a: Agent) -> None:
-        a.status, a.queue = "stopped", []
+        a.status, a.queue, a.limit_paused = "stopped", [], False
         if ad := self.adapters.get(a.id):
             await ad.stop()
         self.emit({"type": "agent", "agent": self.view(a)})
@@ -399,6 +401,10 @@ class Hub(ManagerCore, Base):
     def add_turn(self, mgr: Agent) -> None:
         self.auto += 1
 
+    def limit_notice(self, a: Agent, text: str) -> None:
+        log.info("%s: %s", a.name, text)
+        self.manager_policy.notice(a, text)
+
     def note(self, text: str) -> None:
         log.info(text)
         if self.manager:
@@ -417,9 +423,10 @@ class Bridge(Base):
         super().__init__()
         self.app = app
         self.workspace = app.workspace
-        self.known = {a.id: view(a) for a in app.agents}  # last view pushed per agent
+        self.known = {a.id: self.view(a) for a in app.agents}  # last view pushed per agent
         self.seen = {a.id: len(a.messages) for a in app.agents}  # messages already pushed per agent
 
+    limits = property(lambda s: s.app.limits)
     demo = property(lambda s: s.app.demo)
     claude_quota = lambda s: (s.app.quota["claude"], s.app.quota_at)  # noqa: E731
     agents = property(lambda s: s.app.agents)
@@ -447,7 +454,7 @@ class Bridge(Base):
                 (self.emit_stream if ev.kind == "text" else self.emit)({"type": "message", "name": a.name, "msg": it})
             self.seen[a.id] = max(self.seen.get(a.id, 0), len(a.messages))
         if ev.kind != "text":
-            self.known[a.id] = v = view(a)
+            self.known[a.id] = v = self.view(a)
             self.emit({"type": "agent", "agent": v})
 
     def sync(self) -> None:
@@ -457,7 +464,7 @@ class Bridge(Base):
             self.emit({"type": "removed", "name": self.known.pop(i)["name"]})
             self.seen.pop(i, None)
         for a in live.values():
-            if self.known.get(a.id) != (v := view(a)):
+            if self.known.get(a.id) != (v := self.view(a)):
                 self.known[a.id] = v
                 self.emit({"type": "agent", "agent": v})
             for i in range(self.seen.get(a.id, 0), len(a.messages)):
@@ -695,7 +702,7 @@ def make_app(hub: Hub, token: str, port: int) -> web.Application:
         return web.json_response({"backends": models, "modes": {b: list(m) for b, m in BACKENDS.items()}})
 
     async def agents(req):
-        return web.json_response([hub.view(a) for a in hub.agents if a.role != "manager" and (a.status != "stopped" or req.query.get("stopped") == "1")])
+        return web.json_response([hub.view(a) for a in hub.agents if a.role != "manager" and (a.limit_paused or a.status != "stopped" or req.query.get("stopped") == "1")])
 
     async def create(req):
         try:
@@ -732,6 +739,18 @@ def make_app(hub: Hub, token: str, port: int) -> web.Application:
         else:
             a.status = "idle"
             host.save(a)
+        if isinstance(hub, Bridge):
+            host.refresh_ui()
+            hub.sync()
+        else:
+            hub.emit({"type": "agent", "agent": hub.view(a)})
+        return web.json_response({"ok": True, "agent": hub.view(a)})
+
+    async def continue_agent(req):
+        a = agent_or_404(req)
+        host = hub.app if isinstance(hub, Bridge) else hub
+        if not await host.continue_agent(a):
+            raise web.HTTPConflict(text="agent is not paused by the token limit")
         if isinstance(hub, Bridge):
             host.refresh_ui()
             hub.sync()
@@ -888,6 +907,7 @@ def make_app(hub: Hub, token: str, port: int) -> web.Application:
         web.get("/api/meta", meta), web.get("/api/agents", agents), web.post("/api/agents", create),
         web.post("/api/agents/{name}/send", send), web.post("/api/agents/{name}/stop", stop),
         web.post("/api/agents/{name}/permission", permission),
+        web.post("/api/agents/{name}/continue", continue_agent),
         web.delete("/api/agents/{name}", delete), web.get("/api/agents/{name}/feed", feed), web.get("/api/usage", usage), web.get("/api/quota", quota_route), web.get("/api/stats", stats_get),
         web.get("/api/manager", mgr_get), web.post("/api/manager", mgr_post), web.get("/ws", ws), web.get("/", index),
         web.get("/{asset:.*}", index)])

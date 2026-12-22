@@ -36,6 +36,9 @@ class Agent:
     parent: str | None = None  # name of the manager that started this worker
     system_prompt: str = ""
     manager_handoff: str = ""
+    limit_start: int = 0  # token total at the last user grant
+    limit_warned: bool = False
+    limit_paused: bool = False
     project: str = ""  # folder crewtop was opened in; only that project loads this agent again
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
     session_id: str | None = None
@@ -123,7 +126,7 @@ class Agent:
 
     # --- persistence -------------------------------------------------
     _SAVED = ("name", "cwd", "model", "permission_mode", "backend", "role", "parent", "system_prompt", "project", "id", "session_id", "tokens", "cost",
-              "ctx_tokens", "turns", "duration_ms", "created", "messages", "manager_handoff")
+              "ctx_tokens", "turns", "duration_ms", "created", "messages", "manager_handoff", "limit_start", "limit_warned")
 
     def save(self, root: Path = STORE) -> None:
         root.mkdir(parents=True, exist_ok=True)

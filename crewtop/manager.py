@@ -210,7 +210,7 @@ def check_spawn(act: dict, mgr: Agent, agents: list[Agent], workspace: str | Pat
     if not NAME_RE.match(name):
         return None, f"spawn: bad name {name!r} (use letters, digits, - _ . up to 24 chars)"
     old = next((a for a in agents if a.name.lower() == name.lower()), None)
-    if old and (old.role == "manager" or old.status not in REPLACEABLE):
+    if old and (old.role == "manager" or old.limit_paused or old.status not in REPLACEABLE):
         return None, f"spawn: name {name!r} already exists and is still active (use send to reuse it)"
     agents = [a for a in agents if a is not old]  # a finished agent is replaced by the caller, so it doesn't count
     if backend not in WORKER_MODES:
@@ -284,6 +284,10 @@ async def run_manager_actions(host, mgr: Agent, reads: list[str] | None = None) 
                                  + (body[offset:end] or "(no text)"))
             elif do == "send":
                 host.spawn(host.submit(w, str(act.get("text", "")), files) if files else host.submit(w, str(act.get("text", ""))))
+                if w.limit_paused and reads is not None:
+                    reads.append(f"{w.name} paused by token limit. Task held until the user continues.")
+            elif w.limit_paused:
+                errs.append(f"stop {w.name}: paused by token limit. Only the user can continue or stop it.")
             else:
                 await host.stop_agent(w)
         except Exception as e:
@@ -295,7 +299,7 @@ def turn_text(a: Agent) -> str:
     """Assistant text of the agent's latest turn."""
     out = []
     for m in reversed(a.messages):
-        if m["role"] == "user":
+        if m["role"] == "user" and not m.get("queued"):
             break
         if m["role"] == "assistant":
             out.append(m["text"])
@@ -309,6 +313,8 @@ def report_line(a: Agent, limit: int = 1200) -> str:
     if "worktrees" in Path(a.cwd).parts:
         head += f" — separate worktree (changes are NOT in the main folder): {a.cwd}"
     body = turn_text(a)
+    if a.limit_paused:
+        head += " — paused by token limit. Only the user can continue or stop this worker"
     if a.status in ("waiting", "error"):
         info = next((m["text"] for m in reversed(a.messages) if m["role"] == "info"), "")
         body = (info + "\n" + body).strip()

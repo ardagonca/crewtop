@@ -11,6 +11,7 @@ from aiohttp import FormData
 from crewtop import uploads
 from crewtop.adapters import AgyAdapter, ClaudeCodeAdapter, CodexAdapter
 from crewtop.agent import Agent
+from crewtop.core import Limits
 from crewtop.discovery import discover
 from crewtop.manager import run_manager_actions
 from crewtop.web.server import Bridge, flatten
@@ -217,7 +218,9 @@ async def test_bridge_preserves_uploads():
     files = stored()
     a = Agent(name="a")
     from crewtop.workspace import Workspace
-    app = SimpleNamespace(agents=[a], submit=AsyncMock(), workspace=Workspace(Path.cwd(), uploads.UPLOADS.parent))
+    store = uploads.UPLOADS.parent
+    app = SimpleNamespace(agents=[a], submit=AsyncMock(), workspace=Workspace(Path.cwd(), store),
+                          limits=Limits(store, persist=False))
     bridge = Bridge(app)
     bridge.sync = lambda: None
     await bridge.submit(a, "read", files)

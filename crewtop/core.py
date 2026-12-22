@@ -28,12 +28,13 @@ def parse_amount(text: str) -> int:
 
 
 class Limits:
-    """~/.crewtop/limits.json: {"budget": tokens per run (0 = off), "worktree": bool, "eco": bool, "notify": bool, "context_windows": {model part: tokens}}."""
+    """~/.crewtop/limits.json: budget per run and agent_limit per worker (0 = off), plus user settings."""
 
     def __init__(self, store: Path, persist: bool = True):
         self.path, self.persist = store / "limits.json", persist
         self.budget, self.worktree, self.eco, self.context_windows = 0, False, False, {}
         self.notify = True
+        self.agent_limit = 0
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
             self.budget = max(0, int(data.get("budget", 0)))
@@ -41,6 +42,7 @@ class Limits:
             self.eco = data.get("eco") is True
             self.notify = data.get("notify") is not False
             self.context_windows = {str(k): int(v) for k, v in data.get("context_windows", {}).items() if int(v) > 0}
+            self.agent_limit = max(0, int(data.get("agent_limit", 0)))
         except (OSError, ValueError, TypeError, AttributeError):
             pass
 
@@ -48,7 +50,8 @@ class Limits:
         if not self.persist:
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps({"budget": self.budget, "worktree": self.worktree, "eco": self.eco, "notify": self.notify,
+        self.path.write_text(json.dumps({"budget": self.budget, "agent_limit": self.agent_limit,
+                                         "worktree": self.worktree, "eco": self.eco, "notify": self.notify,
                                          "context_windows": self.context_windows}), encoding="utf-8")
 
 
@@ -80,6 +83,64 @@ class ManagerCore:
 
     def count_tokens(self, a: Agent, before: int) -> None:
         self.spent += max(0, a.total_tokens - before)
+
+    def check_agent_limit(self, a: Agent) -> bool:
+        """Check only at turn boundaries. Never interrupt an adapter."""
+        limit = self.limits.agent_limit
+        if not limit or a.role == "manager":
+            a.limit_paused = False
+            return False
+        if a.status == "working":
+            return False
+        used = a.total_tokens - a.limit_start
+        was_paused = a.limit_paused
+        a.limit_paused = used >= limit
+        if a.limit_paused and not was_paused:
+            self.limit_notice(a, f"Paused at the token limit ({used:,}/{limit:,}). Continue or stop?")
+        elif not a.limit_paused and not a.limit_warned and used * 5 >= limit * 4:
+            a.limit_warned = True
+            self.limit_notice(a, f"80% token warning ({used:,}/{limit:,} used).")
+        return a.limit_paused
+
+    def check_between_turns(self, a: Agent) -> bool:
+        """A changed setting or a restored session can hit the limit without a result event."""
+        was_paused = a.limit_paused
+        if self.check_agent_limit(a) and not was_paused and a.parent:
+            self.pending.setdefault(a.parent, set()).add(a.id)
+            self.flush_reports(a.parent)
+        return a.limit_paused
+
+    def queue_task(self, a: Agent, m: dict) -> dict | None:
+        if (a.status == "working" or getattr(a, "_delivering", False) or self.manager_policy.busy(a)
+                or self.check_between_turns(a)):
+            m["queued"] = True
+            a.queue.append(m)
+            return None
+        if a.queue:
+            a.queue.append(m)
+            return self.pop_task(a)
+        return m
+
+    @staticmethod
+    def pop_task(a: Agent) -> dict:
+        m = a.queue.pop(0)
+        m["queued"] = False
+        return m
+
+    def next_task(self, a: Agent) -> None:
+        if a.queue and not a.limit_paused and a.status != "error":
+            self.spawn(self.deliver(a, self.pop_task(a)))
+
+    async def continue_agent(self, a: Agent) -> bool:
+        if not a.limit_paused or a.role == "manager":
+            return False
+        a.limit_start, a.limit_paused = a.total_tokens, False
+        if a.status == "stopped":
+            a.status = "idle"
+        self.save(a)
+        if a.queue:
+            await self.deliver(a, self.pop_task(a))
+        return True
 
     def over_budget(self) -> bool:
         return bool(self.limits.budget) and self.spent >= self.limits.budget
@@ -182,7 +243,7 @@ class ManagerCore:
                     self.keep_notes(w)
         # an errored worker's queue will not run by itself, so it must not hold the report back
         if any(w.status == "working" or (w.queue and w.status != "error") or (w.turns == 0 and w.status == "idle")
-               for w in workers):
+               for w in workers if not w.limit_paused):
             return
         if self.over_budget():
             self.budget_note()

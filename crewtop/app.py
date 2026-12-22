@@ -66,13 +66,14 @@ LANGS = {".py": "python", ".md": "markdown", ".json": "json", ".toml": "toml", "
          ".java": "java", ".xml": "xml", ".sh": "bash"}
 PLACEHOLDER = ("  ╭──────────────────────────────╮\n  │ ✻ Welcome to crewtop!        │\n  ╰──────────────────────────────╯\n\n  Ctrl+P  open file         F4  dashboard\n  Ctrl+F  find         Ctrl+G  go to line\n  Ctrl+W  close tab       Ctrl+B  explorer\n"
                "  Ctrl+D  agent change (diff)\n\n  A file an agent writes opens here automatically.")
-COMMANDS = {"mode", "new", "stop", "resume", "clear", "help", "code", "manager", "manager-model", "compact", "rm", "open", "budget", "worktree", "eco", "allow", "notify"}
+COMMANDS = {"mode", "new", "stop", "resume", "clear", "help", "code", "manager", "manager-model", "compact", "rm", "open", "budget", "agent-limit", "worktree", "eco", "allow", "notify"}
 CARD_H = 5  # 4 lines + blank
 # one line each for the "/" menu above the command box
 COMMAND_HELP = {
     "manager": "create the manager", "new": "open a new agent", "stop": "stop an agent", "resume": "continue where it left off",
     "rm": "remove an agent from the list", "open": "open a file", "mode": "change permission mode", "manager-model": "choose the manager model",
     "compact": "compact the manager context", "clear": "clear the feed", "code": "change the screen layout",
+    "agent-limit": "tokens per worker (500k / off)",
     "budget": "set a token limit (500k / off)", "worktree": "separate git worktree per agent (on / off)", "help": "help",
     "eco": "use fewer tokens: tighter limits + project notes (on / off)",
     "allow": "give a waiting agent one step more permission and continue (F8)",
@@ -111,6 +112,7 @@ COMMANDS (type in the box)
   /stop name|all       stop                         /resume name|all   continue where it left off
   /rm name|done        remove agent from the list   /open path    open a file in the editor
   /mode name mode      change permission mode (for an agent that is waiting, e.g. /mode docs auto)
+  /agent-limit 500k|off  limit each worker; /resume name grants more, /stop name discards held tasks
   /budget 500k|off     pause automatic manager work after this many tokens (this run)
   /worktree on|off     give each new worker its own git worktree and branch
   /eco on|off          spend fewer tokens: 3 workers, 4 auto turns, fresh worker sessions with a short project note
@@ -221,6 +223,8 @@ NEXT_MODE = {"claude": {"manual": "acceptEdits", "plan": "acceptEdits", "dontAsk
 
 def now_of(a: Agent) -> tuple[str, str]:
     """(text, style): what the agent is doing / writing right now."""
+    if a.limit_paused:
+        return f"Token limit: /resume {a.name} or /stop {a.name}", ORANGE
     if a.status == "waiting" and a.role != "manager" and (mode := NEXT_MODE[a.backend].get(a.permission_mode)):
         return f"▶ F8: allow ({mode}) and continue", ORANGE
     if a.status == "stopped":
@@ -422,7 +426,7 @@ class MsgInput(CompletingArea):
         if cmd in ("eco", "worktree"):
             now = app.limits.eco if cmd == "eco" else app.limits.worktree
             return [(v, "current" if (v == "on") == now else f"turn {v}") for v in ("on", "off")]
-        if cmd == "budget":
+        if cmd in ("budget", "agent-limit"):
             return [(v, "tokens") for v in ("500k", "1m", "2m", "5m")] + [("off", "no limit")]
         if cmd == "open":
             return [(f.relative_to(app.root).as_posix(), "") for f in app.open_choices()]
@@ -1338,6 +1342,21 @@ class CrewtopApp(ManagerCore, App):
             self.query_one(FeedView).reset()
         elif head == "manager":
             self.action_mgr()
+        elif head == "agent-limit":
+            try:
+                if arg and (limit := parse_amount(arg)) != self.limits.agent_limit:
+                    self.limits.agent_limit = limit
+                    self.limits.save()
+                    for worker in self.agents:
+                        paused = worker.limit_paused
+                        if worker.status == "stopped" and not paused:
+                            continue
+                        if not self.check_between_turns(worker) and paused:
+                            self.next_task(worker)
+                    self.refresh_ui()
+                self.say(f"Token limit per worker: {self.limits.agent_limit or 'off'}")
+            except (ValueError, OSError):
+                self.say("Usage: /agent-limit 500k|2m|off")
         elif head == "budget":
             try:
                 if arg:
@@ -1400,7 +1419,13 @@ class CrewtopApp(ManagerCore, App):
                 self.say(f"Usage: /{head} name|all")
                 return
             for a in targets:
-                await (self.stop_agent(a) if head == "stop" else self.restart(a))
+                if head == "stop":
+                    await self.stop_agent(a)
+                elif await self.continue_agent(a):
+                    self.say(f"{a.name}: granted {self.limits.agent_limit:,} more tokens.")
+                    self.refresh_ui()
+                else:
+                    await self.restart(a)
 
     async def remove_agent(self, a: Agent) -> None:
         await self.stop_agent(a)
@@ -1435,6 +1460,8 @@ class CrewtopApp(ManagerCore, App):
         self.count_tokens(a, before)
         if self._closing or a not in self.agents:  # /rm: a late exit event must not save the deleted session again
             return
+        if ev.kind == "result":
+            self.check_agent_limit(a)
         if self.web:
             self.web.on_event(a, ev, m)
         if self.manager_policy.consume(a, ev):
@@ -1448,10 +1475,8 @@ class CrewtopApp(ManagerCore, App):
                     self.query_one(FeedView).finish(last)
                 except NoMatches:
                     pass
-            if ev.kind == "result" and a.queue and a.status != "error":
-                nxt = a.queue.pop(0)
-                nxt["queued"] = False
-                self.spawn(self.deliver(a, nxt))
+            if ev.kind == "result":
+                self.next_task(a)
         if ev.kind == "result" and a.role == "manager" and a.status != "error":
             a._manager_actions = True
             self.spawn(self.run_actions(a))
@@ -1492,15 +1517,9 @@ class CrewtopApp(ManagerCore, App):
             m["report"] = True  # replay/task display skip these by field, not by wording
         if (sent := expand(text, self.skills)) is not None:  # "/review ..." → skill prompt
             m["send"] = sent
-        if a.status == "working" or self.manager_policy.busy(a):
-            m["queued"] = True
-            a.queue.append(m)
+        if (m := self.queue_task(a, m)) is None:
             self.refresh_ui()
             return
-        if a.queue:  # left over from a failed turn: keep the order
-            a.queue.append(m)
-            m = a.queue.pop(0)
-            m["queued"] = False
         await self.deliver(a, m)
 
     async def deliver(self, a: Agent, m: dict) -> None:
@@ -1823,7 +1842,7 @@ class CrewtopApp(ManagerCore, App):
 
     # -- rendering
     def shown(self) -> list[Agent]:
-        return [a for a in self.agents if self.show_stopped or a.status != "stopped"]
+        return [a for a in self.agents if self.show_stopped or a.limit_paused or a.status != "stopped"]
 
     def action_usage(self) -> None:
         """F5: show or hide the token graphs."""
@@ -1862,7 +1881,7 @@ class CrewtopApp(ManagerCore, App):
 
     def _refresh_ui(self, force: bool = True) -> None:
         A, sec = self.agents, int(time.time())
-        state = tuple((a.name, a.status, a.role, a.parent, a.backend, a.model, a.ctx_pct, a.total_tokens, a.cost, a.turns, len(a.queue), len(a.messages),
+        state = tuple((a.name, a.status, a.limit_paused, a.role, a.parent, a.backend, a.model, a.ctx_pct, a.total_tokens, a.cost, a.turns, len(a.queue), len(a.messages),
                        len(a.messages[-1].get("text") or "") + len(str(a.messages[-1].get("result") or "")) if a.messages else 0) for a in A)
         rates = tuple(tuple(a.rate) for a in A)
         working = any(a.status == "working" for a in A)  # running tool timers tick every second
@@ -2271,6 +2290,13 @@ class CrewtopApp(ManagerCore, App):
     def add_turn(self, mgr: Agent) -> None:
         self.auto[mgr.id] = self.turns_used(mgr) + 1
 
+    def limit_notice(self, a: Agent, text: str) -> None:
+        if a.limit_paused:
+            text += f" /resume {a.name} or /stop {a.name}"
+        self.say(f"{a.name}: {text}")
+        if self.limits.notify:
+            self.ring(f"crewtop: {a.name}", text)
+
     def note(self, text: str) -> None:
         self.say(text)
 
@@ -2303,7 +2329,7 @@ class CrewtopApp(ManagerCore, App):
         seen = self._seen_status
         fresh = [a for a in self.agents if a.status in ("waiting", "error") and seen.get(a.id) not in (None, a.status)]
         self._seen_status = {a.id: a.status for a in self.agents}
-        if any(a.status == "working" or a.queue for a in self.agents):
+        if any(a.status == "working" or (a.queue and not a.limit_paused) for a in self.agents):
             self._busy_since, self._quiet_since = now if self._busy_since is None else self._busy_since, None
         elif self._busy_since is not None:
             self._quiet_since = now if self._quiet_since is None else self._quiet_since
@@ -2329,7 +2355,7 @@ class CrewtopApp(ManagerCore, App):
             toast(title, body)
 
     async def stop_agent(self, a: Agent) -> None:
-        a.status, a.queue = "stopped", []
+        a.status, a.queue, a.limit_paused = "stopped", [], False
         ad = self.adapters.get(a.id)
         if ad:
             await ad.stop()

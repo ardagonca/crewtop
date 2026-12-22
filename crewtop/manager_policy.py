@@ -198,8 +198,8 @@ class ManagerPolicy:
             # Billing/context counters and duplicate result/exit events add no
             # task information. Full text is compared before report truncation.
             info = next((m.get("text", "") for m in reversed(a.messages) if m["role"] == "info"), "") if a.status in ("waiting", "error") else ""
-            value = (a.name, a.backend, a.model, a.cwd, a.status, turn_text(a), info)
-            if not value[-2] and not info.strip():
+            value = (a.name, a.backend, a.model, a.cwd, a.status, a.limit_paused, turn_text(a), info)
+            if not a.limit_paused and not value[-2] and not info.strip():
                 continue
             if self.reports.get(a.id) != value:
                 self.reports[a.id] = value
