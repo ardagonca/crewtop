@@ -153,6 +153,10 @@ Install with `pip install -e ".[web]"`.
 - `crewtop --web` runs only the panel. It binds to `127.0.0.1` and requires a token.
 - `crewtop --web-tui` serves the terminal interface in a browser. **It has no token: anyone who can reach the address can run commands on your machine.** Keep it on `127.0.0.1` and use an SSH tunnel for remote access.
 
+### Agent office
+
+Press **Office** in the web panel header (on phones: the More menu) to watch the agents in an isometric pixel-art room. Working agents sit at their desks, idle ones wander, and an agent waiting for permission raises a hand. Click an agent to see its task and open its chat.
+
 ## Where data is stored
 
 Sessions, settings, skills and project notes live in `~/.crewtop/`. Agents belong to the folder crewtop was started in and resume on their next message.

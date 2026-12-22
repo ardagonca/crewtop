@@ -33,6 +33,7 @@
         <span>Est. cost <strong id="header-cost">&mdash;</strong></span>
         <span class="working-chip"><strong id="header-working">&mdash;</strong> working</span>
       </div>
+      <button class="btn btn-secondary" type="button" id="office-toggle" aria-controls="office-panel">Office</button>
       <button class="btn btn-secondary" type="button" id="scene-toggle" aria-controls="scene-panel" aria-pressed="false">
         <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M10 1 18 5.5V14.5L10 19 2 14.5V5.5ZM2 5.5 10 10 18 5.5M10 10V19"/></svg>Scene
       </button>
@@ -294,7 +295,11 @@
 
     <details id="office-panel">
       <summary><span>Agent office</span><span class="office-close">Close</span></summary>
-      <canvas id="office-canvas" role="img" aria-label="Isometric office: agents typing at desks, idle agents at the coffee machine"></canvas>
+      <div class="office-body">
+        <div id="office-stage"><canvas id="office-canvas" role="img" aria-label="Isometric office: agents work at their desks and wander while idle"></canvas></div>
+        <div id="office-chips" aria-label="Agents in the office"></div>
+      </div>
+      <div id="office-card" hidden></div>
     </details>
   </div>
 

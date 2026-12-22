@@ -4820,6 +4820,12 @@
       if (!dom.moreMenu.hidden && !e.target.closest('.menu-wrap')) setMoreMenu(false);
     });
     document.getElementById('office-open-btn').addEventListener('click', function () { dom.officePanel.open = true; });
+    document.getElementById('office-toggle').addEventListener('click', function () { dom.officePanel.open = !dom.officePanel.open; });
+    // the office reads the manager (not part of /api/agents) and opens a chat through this small bridge
+    window.crewtopOffice = {
+      manager: function () { return state.manager && state.manager.available ? state.manager : null; },
+      select: function (name) { setView('agents'); selectAgent(name || MANAGER_KEY); showTab('feed'); }
+    };
 
     // Optional Manager
     dom.managerOpenBtn.addEventListener('click', handleManagerOpen);
