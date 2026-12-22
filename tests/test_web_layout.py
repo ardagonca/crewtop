@@ -19,7 +19,7 @@ def test_shell_assets_and_controls():
     assert len(ids) == len(set(ids))
     assert {"sidebar", "main-panel", "agent-list", "composer-input", "chat-feed",
             "office-panel", "office-open-btn", "office-canvas", "office-toggle"} <= set(ids)
-    assert 'href="office.css"' in html and 'src="office.js"' in html
+    assert 'href="office.css"' in html and 'src="office.js"' in html and 'src="office-art.js"' in html
 
 
 def test_shell_reserves_space():

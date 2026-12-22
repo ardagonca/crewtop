@@ -71,9 +71,10 @@ async function check(browser, width) {
   await el('#office-card button').click();
   await el('#composer-input').waitFor();
   assert.equal(await el('#office-panel').isVisible(), false);
-  assert.match(await el('.agent-header').innerText(), /agent1/);
+  await el('.agent-header').filter({hasText: 'agent1'}).waitFor();
 
   // closed: the picture stands still
+  await page.waitForTimeout(200);
   const closed = await pixels();
   await page.waitForTimeout(500);
   assert.equal(await pixels(), closed);
@@ -82,7 +83,7 @@ async function check(browser, width) {
   await open();
   await el('.office-close').click();
   assert.equal(await el('#office-panel').isVisible(), false);
-  assert(await el('#main-panel').isVisible());
+  await el('#main-panel').waitFor(); // the toggle event arrives a moment later
   assert.deepEqual(errors, []);
   await page.close();
 }
