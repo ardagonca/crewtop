@@ -16,11 +16,12 @@ crewtop is a terminal app for working with several coding agents at once. You ty
 - **One command box:** talk to a single agent, several agents, or all of them
 - **Live view:** replies, tool calls, status, context usage and tokens for every agent
 - **Built-in editor:** VS Code style explorer and tabs, syntax highlighting, quick open, git status and agent diffs
-- **Token controls:** budget limit and an eco mode
+- **Token controls:** a total budget, a limit per worker and an eco mode
 - **Safety:** separate git worktrees (optional) and step-by-step permission approval
 - **Notifications:** a sound and a Windows notification when the crew needs you
 - **Guided setup:** checks, installs and signs in to each CLI
-- **Extras:** dashboard, reusable skills, resumable sessions and an optional web panel
+- **Extras:** dashboard, reusable skills and resumable sessions
+- **Web panel (optional):** the same crew in your browser, with a pixel-art [agent office](#agent-office)
 
 ## Requirements
 
@@ -72,6 +73,7 @@ Typing `/` or `@` opens a list of suggestions, including the values a command ac
 | `/allow [name]` | give a waiting agent one step more permission and continue |
 | `/mode name mode` | set an agent's permission mode |
 | `/budget 500k\|off` | pause automatic manager work after this many tokens |
+| `/agent-limit 500k\|off` | pause a worker after this many tokens |
 | `/eco on\|off` | use fewer tokens |
 | `/worktree on\|off` | give each new worker its own git worktree |
 | `/notify on\|off\|test` | notifications |
@@ -107,6 +109,7 @@ Limits enforced by crewtop:
 ## Token controls
 
 - **Budget:** `/budget 500k` pauses automatic manager work once that many tokens (cache reads included) have been used since crewtop started. Running agents are not cut off and your own messages still go through.
+- **Limit per worker:** `/agent-limit 500k` warns at 80% and pauses a worker at the limit once its turn ends. `/resume name` grants it the same amount again, `/stop name` stops it and drops its held tasks.
 - **Eco mode:** `/eco on` limits the crew to 3 workers and 4 automatic turns, shortens reports and compacts the manager at 20% context. A worker whose context has grown large restarts in a fresh session with a short project note left by earlier workers. Savings depend on the task.
 
 ## Permissions and safety
@@ -153,9 +156,20 @@ Install with `pip install -e ".[web]"`.
 - `crewtop --web` runs only the panel. It binds to `127.0.0.1` and requires a token.
 - `crewtop --web-tui` serves the terminal interface in a browser. **It has no token: anyone who can reach the address can run commands on your machine.** Keep it on `127.0.0.1` and use an SSH tunnel for remote access.
 
+![web panel](docs/web.png)
+
 ### Agent office
 
-Press **Office** in the web panel header (on phones: the More menu) to watch the agents in an isometric pixel-art room. Working agents sit at their desks, idle ones wander, and an agent waiting for permission raises a hand. Click an agent to see its task and open its chat.
+Press **Office** in the web panel (a tab on phones) to see the crew in an isometric pixel-art room.
+
+![agent office](docs/office.png)
+
+- Working agents type at their desks, and idle ones get coffee, sit on the sofa or play the arcade machine.
+- An agent that needs permission raises a hand, and one with an error sits under a rain cloud.
+- Speech bubbles show the latest task or reply. The board on the wall sorts everyone into idle, working and needs attention.
+- Click an agent for its status, tokens and task, and to open its chat.
+
+It is drawn in the browser without image files or libraries, and stops completely while closed.
 
 ## Where data is stored
 

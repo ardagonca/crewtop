@@ -72,13 +72,9 @@ Allow follows the terminal's single safe NEXT_MODE step and resumes. Show the ol
 - **/** opens Feed and focuses the composer. **j/k** select the next/previous visible agent. **a/d** allow/deny only the selected waiting worker with an enabled action. Ignore modifiers, repeats, IME composition, editable controls and open dialogs. Allow single-key shortcuts to be switched off. Include them in shortcut help.
 - Use 150–200ms transitions only. No infinite animation. Under `prefers-reduced-motion: reduce`, disable transitions, rings, smooth scrolling and packet motion. The unchanged legacy Office has its own timer and remains outside the new motion rules.
 
-## Phase 2 · Optional Scene
+## Phase 2 · Agent office
 
-Default off. Expose a desktop Scene toggle and the mobile Scene tab. Import `static/scene.js` dynamically only on activation. Inside it, dynamically import the local `static/vendor/three.module.min.js` only after checking motion preference and WebGL availability. No preload, CDN or startup dependency. Ship a pinned self-contained build and licence in the wheel.
-
-Place Manager in the centre and workers on a ring, with matching names, hues and status labels. Send one small packet along the relevant link during an actual task dispatch, ending on completion or failure. Use the panel's event data. No independent polling. Offer an accessible text equivalent. Use a static 2D SVG for reduced motion, unavailable WebGL, context loss or renderer failure. If the scene module fails, keep panel controls usable and offer Retry.
-
-Draw static changes on demand. Cap renders at 30fps and pixel ratio at 1.5. No shadows or post-processing. Schedule frames only during a finite packet transition. Pause animation when hidden, switched off or no agent is working. Cancel callbacks and release resources on teardown. Switching Scene off must leave every panel operation available.
+The optional 3D Scene planned here was built and later removed: the isometric Agent office (`static/office.js`, pictures in `static/office-art.js`) shows the same information with no library to load. Mentions of Scene and Three below are kept as history.
 
 ## Performance budget and verification
 

@@ -4,14 +4,13 @@ Measured against `crewtop.exe --web --demo --no-open --port 8017` (isolated `USE
 
 ## Environment
 - Browser: Microsoft Edge (headless: `true`)
-- WebGL renderer: `ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028A0) Direct3D11 vs_5_0 ps_5_0, D3D11)` (GPU-accelerated)
 
 ## Cold-Load Time (5 runs, `load` + `#agent-list` visible)
 - Runs (ms): `404, 408, 432, 531, 776`
 - Median: `432 ms`
 
-## Browser CPU Over 20s (% of 1 core, summed `msedge` processes)
-- Scene closed: `0.5%`
-- Scene open (all idle): `0.8%`
-- Scene open (tab hidden): `1.6%`
-- Scene open (agent working): not measured (fresh `--demo` starts with no active working agent)
+## Agent Office (headless Chrome on a 2-core Linux VM, no GPU, 1440x900, 8 s, 8 agents)
+- Main thread busy, office closed: `0.1%`
+- Main thread busy, office open: `10.2%`
+
+The cold-load runs above were measured while the 3D Scene still existed; it was never loaded at startup.
