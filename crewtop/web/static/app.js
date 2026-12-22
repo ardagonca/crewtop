@@ -608,7 +608,7 @@
     dismiss.title = 'Dismiss notification';
     dismiss.addEventListener('click', function () { el.remove(); });
     el.appendChild(dismiss);
-    var maxToasts = window.matchMedia && window.matchMedia('(max-width: 820px)').matches ? 1 : 2;
+    var maxToasts = window.matchMedia && window.matchMedia('(max-width: 767px)').matches ? 1 : 2;
     while (dom.toastStack.children.length >= maxToasts) dom.toastStack.firstElementChild.remove();
     dom.toastStack.appendChild(el);
     if (tone !== 'error') {
@@ -761,7 +761,7 @@
       if (button.getAttribute('data-view') === state.view) button.setAttribute('aria-current', 'page');
       else button.removeAttribute('aria-current');
     });
-    closeMobileSidebar();
+    showTab('feed');
     syncBackgroundTimers();
     if (state.view === 'usage') {
       renderBars();
@@ -785,6 +785,10 @@
   function acceptStats(stats) {
     if (!stats || typeof stats !== 'object' || !stats.totals || !Array.isArray(stats.agents) || !Array.isArray(stats.by_backend) || !Array.isArray(stats.history)) throw new Error('Usage data is incomplete. Try refreshing.');
     state.stats = stats;
+    var totals = stats.totals;
+    document.getElementById('header-tokens').textContent = knownNumber(totals.tokens) ? formatCompactNumber(totals.tokens) : '\u2014';
+    document.getElementById('header-cost').textContent = knownNumber(totals.cost)
+      ? formatCost(totals.cost) + (partialCost(stats) ? ' (partial)' : '') : '\u2014';
     state.statsUpdated = Date.now();
     document.getElementById('stats-notice').hidden = true;
     document.getElementById('stats-content').hidden = false;
@@ -879,6 +883,7 @@
       statsColumns.forEach(function (col) {
         var key = col[0], value = agent[key];
         var td = document.createElement(key === 'name' ? 'th' : 'td');
+        td.dataset.label = col[1];
         if (key === 'name') td.scope = 'row';
         if (key === 'ctx_pct' && knownNumber(value)) {
           var pct = Math.max(0, Math.min(100, value));
@@ -1078,7 +1083,10 @@
 
   function renderSidebar() {
     if (state.view === 'usage') renderBars();
-    var allAgents = Array.from(state.agents.values()).filter(function (a) {
+    var agents = Array.from(state.agents.values());
+    var working = agents.filter(function (a) { return normalizeStatus(a.status) === 'working'; });
+    document.getElementById('header-working').textContent = state.agentsLoaded ? String(working.length) : '\u2014';
+    var allAgents = agents.filter(function (a) {
       return state.showStopped || state.statusFilter === 'stopped' || normalizeStatus(a.status) !== 'stopped';
     });
     var maxTokens = allAgents.reduce(function (max, agent) {
@@ -2425,7 +2433,6 @@
     state.selected = name;
     if (changed) state.followLatest = true;
     state.unread.delete(name);
-    closeMobileSidebar();
     renderSidebar();
     renderManager();
     renderActiveHeader();
@@ -2520,9 +2527,9 @@
 
   async function refreshAllAfterReconnect() {
     try {
-      var tasks = [loadAgents(), loadQuota(), loadWorkspace()];
+      var tasks = [loadAgents(), loadQuota(), loadWorkspace(), loadStats()];
       if (state.view === 'usage') {
-        tasks.push(loadUsage(), loadStats());
+        tasks.push(loadUsage());
       } else if (state.view === 'skills') {
         tasks.push(loadSkills());
       }
@@ -3737,7 +3744,7 @@
   }
 
   function focusAgentSearch() {
-    if (window.matchMedia('(max-width: 820px)').matches) openMobileSidebar();
+    if (mobileLayout.matches) { showTab('agents'); dom.agentFilter.focus(); }
     else {
       document.getElementById('app-shell').classList.remove('sidebar-collapsed');
       syncToggleState();
@@ -4030,22 +4037,70 @@
   }
 
   // ------------------------------------------------------------------------
-  // Mobile Sidebar & Composer Auto-resize & Code Copy
+  // Responsive shell, composer sizing and code copy
   // ------------------------------------------------------------------------
-  function openMobileSidebar() {
-    dom.sidebar.classList.add('is-open');
-    dom.sidebarBackdrop.hidden = false;
-    dom.sidebarToggle.setAttribute('aria-expanded', 'true');
-    syncOverlayAccess();
-    window.setTimeout(function () {
-      if (dom.sidebar.classList.contains('is-open') && !currentModal()) dom.agentFilter.focus({ preventScroll: true });
-    }, window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 200);
+  var shell = document.getElementById('app-shell');
+  var mobileLayout = window.matchMedia('(max-width: 767px)');
+  var tabs = Array.from(document.querySelectorAll('.mobile-tabs [role="tab"]'));
+
+  function showTab(name) {
+    shell.dataset.tab = name;
+    tabs.forEach(function (tab) {
+      var selected = tab.dataset.tab === name;
+      tab.setAttribute('aria-selected', String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+    });
+    setMoreMenu(false);
+    syncToggleState();
+    if (name === 'feed' && state.followLatest && dom.chatFeed.clientHeight) scrollFeedToBottom(true);
   }
 
   function syncToggleState() {
-    var mobile = window.matchMedia('(max-width: 820px)').matches;
-    var open = mobile ? dom.sidebar.classList.contains('is-open') : !document.getElementById('app-shell').classList.contains('sidebar-collapsed');
-    dom.sidebarToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    var open = mobileLayout.matches ? shell.dataset.tab === 'agents' : !shell.classList.contains('sidebar-collapsed');
+    dom.sidebarToggle.setAttribute('aria-expanded', String(open));
+  }
+
+  function bindShell() {
+    tabs.forEach(function (tab, index) {
+      tab.addEventListener('click', function () {
+        if (tab.dataset.tab === 'feed' && state.view !== 'agents') setView('agents');
+        else showTab(tab.dataset.tab);
+      });
+      tab.addEventListener('keydown', function (event) {
+        var next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: tabs.length - 1 }[event.key];
+        if (next === undefined) return;
+        event.preventDefault();
+        var target = tabs[(next + tabs.length) % tabs.length];
+        target.click();
+        target.focus();
+      });
+    });
+    document.querySelector('.skip-link').addEventListener('click', function () { showTab('feed'); });
+    mobileLayout.addEventListener('change', function () {
+      showTab(state.selected || state.view !== 'agents' ? 'feed' : 'agents');
+    });
+    dom.sidebarToggle.addEventListener('click', function () {
+      shell.classList.toggle('sidebar-collapsed');
+      syncToggleState();
+    });
+    syncToggleState();
+
+    // The visual viewport shrinks independently of the layout viewport on iOS.
+    var viewport = window.visualViewport;
+    function fitViewport() {
+      if (viewport.scale !== 1) return;
+      shell.classList.toggle('short-viewport', viewport.height <= 520);
+      shell.style.setProperty('--viewport-height', viewport.height + 'px');
+      shell.style.setProperty('--viewport-top', viewport.offsetTop + 'px');
+    }
+    if (viewport) {
+      viewport.addEventListener('resize', fitViewport);
+      viewport.addEventListener('scroll', fitViewport);
+      fitViewport();
+    }
+    new ResizeObserver(function () {
+      if (state.followLatest && dom.chatFeed.clientHeight) scrollFeedToBottom(true);
+    }).observe(dom.chatFeed);
   }
 
   function setMoreMenu(open) {
@@ -4053,28 +4108,14 @@
     dom.moreBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
   }
 
-  function closeMobileSidebar() {
-    var hadFocus = dom.sidebar.contains(document.activeElement);
-    dom.sidebar.classList.remove('is-open');
-    dom.sidebarBackdrop.hidden = true;
-    syncToggleState();
-    syncOverlayAccess();
-    if (hadFocus && window.matchMedia('(max-width: 820px)').matches) dom.sidebarToggle.focus();
-  }
-
   function syncOverlayAccess() {
-    var modalOpen = Boolean(currentModal());
-    var mobile = window.matchMedia('(max-width: 820px)').matches;
-    var drawerOpen = mobile && dom.sidebar.classList.contains('is-open');
-    document.getElementById('app-shell').inert = modalOpen;
+    shell.inert = Boolean(currentModal());
     document.querySelectorAll('.modal-overlay').forEach(function (modal) { modal.inert = !dom.authOverlay.hidden; });
-    dom.sidebar.inert = mobile && !drawerOpen;
-    document.getElementById('main-panel').inert = drawerOpen;
   }
 
   function trapOverlayFocus(e) {
     if (e.key !== 'Tab') return;
-    var overlay = currentModal() || (window.matchMedia('(max-width: 820px)').matches && dom.sidebar.classList.contains('is-open') ? dom.sidebar : null);
+    var overlay = currentModal();
     if (!overlay) return;
     var controls = Array.from(overlay.querySelectorAll('button, input, select, textarea, a[href], [tabindex="0"]')).filter(function (el) {
       return !el.disabled && el.tabIndex >= 0 && el.getClientRects().length > 0;
@@ -4142,9 +4183,7 @@
       renderStatsTable();
     });
     document.addEventListener('keydown', trapOverlayFocus);
-    window.matchMedia('(max-width: 820px)').addEventListener('change', function () {
-      closeMobileSidebar();
-    });
+    bindShell();
     syncOverlayAccess();
     // Sidebar selection & keyboard nav
     dom.agentList.addEventListener('click', function (e) {
@@ -4191,17 +4230,6 @@
       state.filter = dom.agentFilter.value;
       renderSidebar();
     });
-
-    // Mobile drawer
-    syncToggleState();
-    dom.sidebarToggle.addEventListener('click', function () {
-      if (!window.matchMedia('(max-width: 820px)').matches) {
-        document.getElementById('app-shell').classList.toggle('sidebar-collapsed');
-        syncToggleState();
-      } else if (dom.sidebar.classList.contains('is-open')) closeMobileSidebar();
-      else openMobileSidebar();
-    });
-    dom.sidebarBackdrop.addEventListener('click', closeMobileSidebar);
 
     // New agent buttons & modal
     dom.newAgentBtn.addEventListener('click', openNewAgentModal);
@@ -4328,6 +4356,7 @@
       if (feedScrollRaf) return;
       feedScrollRaf = window.requestAnimationFrame(function () {
         feedScrollRaf = 0;
+        if (!dom.chatFeed.clientHeight) return;
         var nearBottom = isNearBottom(dom.chatFeed);
         if (state.followLatest !== nearBottom) {
           state.followLatest = nearBottom;
@@ -4406,7 +4435,6 @@
       else if (currentModal()) closeModal(currentModal());
       else if (state.changesOpen) setChangesOpen(false);
       else if (dom.officePanel.open) dom.officePanel.open = false;
-      else if (dom.sidebar.classList.contains('is-open')) closeMobileSidebar();
     });
 
     // 401 retry
@@ -4491,6 +4519,7 @@
       if (failure) throw failure.reason;
       dom.dashboardNotice.hidden = true;
       probeManager();
+      loadStats();
       loadQuota();
       connectWebSocket();
       startUsagePolling();
