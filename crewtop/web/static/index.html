@@ -33,9 +33,8 @@
         <span>Est. cost <strong id="header-cost">&mdash;</strong></span>
         <span class="working-chip"><strong id="header-working">&mdash;</strong> working</span>
       </div>
-      <button class="btn btn-secondary" type="button" id="office-toggle" aria-controls="office-panel">Office</button>
-      <button class="btn btn-secondary" type="button" id="scene-toggle" aria-controls="scene-panel" aria-pressed="false">
-        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M10 1 18 5.5V14.5L10 19 2 14.5V5.5ZM2 5.5 10 10 18 5.5M10 10V19"/></svg>Scene
+      <button class="btn btn-secondary" type="button" id="office-toggle" aria-controls="office-panel" aria-pressed="false">
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M10 1 18 5.5V14.5L10 19 2 14.5V5.5ZM2 5.5 10 10 18 5.5M10 10V19"/></svg>Office
       </button>
     </header>
     <div class="dashboard-notice" id="dashboard-notice" role="status"><span id="dashboard-notice-text">Loading your workspace…</span><button type="button" class="btn btn-secondary btn-sm" id="dashboard-retry-btn" hidden>Try again</button></div>
@@ -266,19 +265,11 @@
         </aside>
         </div>
       </main>
-      <section id="scene-panel" aria-label="Scene" data-theme="dark">
-        <div class="scene-map" aria-hidden="true"></div>
-        <div class="scene-directory">
-          <h2>Night workshop</h2>
-          <div class="scene-error" hidden>Showing the 2D map. <button class="btn btn-secondary" type="button">Retry</button></div>
-          <ul aria-label="Workshop status"></ul>
-        </div>
-      </section>
     </div>
     <nav class="mobile-tabs" role="tablist" aria-label="Workspace">
       <button type="button" role="tab" data-tab="agents" aria-controls="sidebar" aria-selected="true">Agents</button>
       <button type="button" role="tab" data-tab="feed" aria-controls="main-panel" aria-selected="false" tabindex="-1">Feed</button>
-      <button type="button" role="tab" data-tab="scene" aria-controls="scene-panel" aria-selected="false" tabindex="-1">Scene</button>
+      <button type="button" role="tab" data-tab="office" aria-controls="office-panel" aria-selected="false" tabindex="-1">Office</button>
     </nav>
 
     <!-- Hidden key map: each key triggers an existing control (data-click = its id) -->

@@ -66,7 +66,7 @@ const history = Array.from({length: 5000}, (_, i) => ({
 async function run(browser, exercise) {
   const page = await browser.newPage({viewport});
   page.setDefaultTimeout(5000);
-  const errors = [], requests = [];
+  const errors = [];
   let socket;
   page.on('pageerror', err => errors.push(err.message));
   await page.addInitScript(() => {
@@ -77,7 +77,6 @@ async function run(browser, exercise) {
   await page.routeWebSocket('**/ws', ws => { socket = ws; });
   await page.route('**/*', route => {
     const {pathname: path, searchParams} = new URL(route.request().url());
-    requests.push(path);
     if (path === '/api/manager') return route.fulfill({status: 404});
     if (path === '/api/agents') return route.fulfill({json: agents});
     if (path.endsWith('/feed')) {
@@ -96,7 +95,6 @@ async function run(browser, exercise) {
   assert(await page.locator('#composer-input').isEnabled());
   assert.equal(await cards.count(), 100);
   assert.equal(await cards.last().getAttribute('data-msg-id'), '4999');
-  assert(!requests.some(path => /scene|three/i.test(path)));
   if (exercise) {
     // Walk all the way back through the fixture, including repeated eviction.
     for (let start = 4800; start >= 0; start -= 100) {

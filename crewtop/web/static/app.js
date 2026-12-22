@@ -951,7 +951,6 @@
   }
 
   function renderManager() {
-    if (sceneActive) syncScene();
     if (!state.manager.available) {
       dom.managerSection.hidden = true;
       updateActionBar();
@@ -1243,7 +1242,6 @@
   }
 
   function renderSidebar() {
-    if (sceneActive) syncScene();
     if (state.view === 'usage') renderBars();
     var agents = Array.from(state.agents.values());
     var changes = [];
@@ -2347,10 +2345,6 @@
     var index = list.length - 1;
     while (index >= 0 && messageKey(list[index]) !== key) index--;
     var fresh = index < 0;
-    // Only live task events count. History and repeated socket IDs never dispatch.
-    if (sceneActive && fresh && name !== MANAGER_KEY && msg.role === 'user') {
-      sceneController?.dispatch(name);
-    }
     if (fresh) list.push(msg);
     else list[index] = msg;
     if (dom.officePanel.open) {
@@ -4453,98 +4447,12 @@
   var shell = document.getElementById('app-shell');
   var mobileLayout = window.matchMedia('(max-width: 767px)');
   var tabs = Array.from(document.querySelectorAll('.mobile-tabs [role="tab"]'));
-  var sceneToggle = document.getElementById('scene-toggle');
-  var scenePanel = document.getElementById('scene-panel');
-  var sceneMap = scenePanel.querySelector('.scene-map');
-  var sceneError = scenePanel.querySelector('.scene-error');
-  var sceneController, sceneSignature, sceneActive = false, sceneVersion = 0;
-  var desktopScene = false;
-  try { desktopScene = localStorage.getItem('crewtop-scene') === 'on'; } catch (_) {}
-
-  // Keep an independent map available even if the scene module cannot load.
-  function emergencyMap(nodes) {
-    var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('viewBox', '-150 -150 300 300');
-    nodes.forEach(function (node, i) {
-      var angle = (i - 1) * 2 * Math.PI / (nodes.length - 1 || 1);
-      var x = i ? 110 * Math.sin(angle) : 0;
-      var y = i ? -110 * Math.cos(angle) : 0;
-      var link = document.createElementNS(svg.namespaceURI, 'line');
-      link.setAttribute('x2', x);
-      link.setAttribute('y2', y);
-      link.setAttribute('stroke', '#bc865a');
-      svg.prepend(link);
-      var circle = document.createElementNS(svg.namespaceURI, 'circle');
-      circle.setAttribute('cx', x);
-      circle.setAttribute('cy', y);
-      circle.setAttribute('r', i ? 12 : 24);
-      circle.setAttribute('fill', node.color);
-      circle.setAttribute('stroke', node.signal);
-      circle.setAttribute('stroke-width', 5);
-      svg.append(circle);
-    });
-    sceneMap.replaceChildren(svg);
-  }
-
-  function syncScene() {
-    var agents = [state.manager].concat(Array.from(state.agents.values()));
-    var signature = JSON.stringify(agents.map(function (a) { return [a.name, a.status]; }));
-    if (signature === sceneSignature) return;
-    sceneSignature = signature;
-    var palette = getComputedStyle(scenePanel);
-    var rows = document.createDocumentFragment();
-    var nodes = agents.map(function (agent, i) {
-      var name = i ? agent.name : 'Manager';
-      var status = normalizeStatus(agent.status);
-      var color = palette.getPropertyValue(agentInk(name).slice(4, -1)).trim();
-      var signal = palette.getPropertyValue('--st-' + status + '-dot').trim();
-      var row = document.createElement('li');
-      var title = document.createElement('strong');
-      title.textContent = name;
-      title.style.color = color;
-      row.style.setProperty('--signal', signal);
-      row.append(title, procCell('', statusLabel(status)));
-      rows.append(row);
-      return {name: name, status: status, color: color, signal: signal};
-    });
-    scenePanel.querySelector('ul').replaceChildren(rows);
-    if (sceneController) sceneController.update(nodes);
-    else emergencyMap(nodes);
-  }
-
-  async function toggleScene(open, retry) {
-    if (!retry && sceneActive === open) return;
-    var version = ++sceneVersion;
-    sceneActive = open;
-    sceneController?.close();
-    sceneController = null;
-    sceneSignature = null;
-    sceneError.hidden = true;
-    sceneToggle.setAttribute('aria-pressed', String(open));
-    shell.classList.toggle('scene-open', open);
-    if (!open) {
-      sceneMap.replaceChildren();
-      scenePanel.querySelector('ul').replaceChildren();
-      return;
-    }
-    syncScene();
-    try {
-      var module = await import(retry ? './scene.js?retry=' + version : './scene.js');
-      if (version !== sceneVersion) return;
-      sceneController = module.openScene(sceneMap);
-      sceneSignature = null;
-      syncScene();
-    } catch (_) {
-      if (version === sceneVersion) sceneError.hidden = false;
-    }
-  }
-
   function showTab(name) {
     if (mobileLayout.matches && name !== 'feed' && dom.chatFeed.clientHeight) {
       state.followLatest = !getFeedMeta(state.selected).detached && isNearBottom(dom.chatFeed);
     }
     shell.dataset.tab = name;
-    toggleScene(mobileLayout.matches ? name === 'scene' : desktopScene);
+    dom.officePanel.open = name === 'office' || (!mobileLayout.matches && dom.officePanel.open);
     tabs.forEach(function (tab) {
       var selected = tab.dataset.tab === name;
       tab.setAttribute('aria-selected', String(selected));
@@ -4561,13 +4469,12 @@
   }
 
   function bindShell() {
-    sceneToggle.addEventListener('click', function () {
-      desktopScene = !desktopScene;
-      try { localStorage.setItem('crewtop-scene', desktopScene ? 'on' : 'off'); } catch (_) {}
-      toggleScene(desktopScene);
+    dom.officePanel.addEventListener('toggle', function () {
+      var open = dom.officePanel.open;
+      document.getElementById('office-toggle').setAttribute('aria-pressed', String(open));
+      if (!mobileLayout.matches || open === (shell.dataset.tab === 'office')) return;
+      showTab(open ? 'office' : state.selected ? 'feed' : 'agents'); // on phones the office is a tab
     });
-    sceneError.querySelector('button').addEventListener('click', function () { toggleScene(true, true); });
-    if (!mobileLayout.matches && desktopScene) toggleScene(true);
     tabs.forEach(function (tab, index) {
       tab.addEventListener('click', function () {
         if (tab.dataset.tab === 'feed' && state.view !== 'agents') setView('agents');

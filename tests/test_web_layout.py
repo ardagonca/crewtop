@@ -18,9 +18,8 @@ def test_shell_assets_and_controls():
     ids = re.findall(r'\bid="([^"]+)"', html)
     assert len(ids) == len(set(ids))
     assert {"sidebar", "main-panel", "agent-list", "composer-input", "chat-feed",
-            "office-panel", "office-open-btn", "office-canvas", "scene-panel"} <= set(ids)
+            "office-panel", "office-open-btn", "office-canvas", "office-toggle"} <= set(ids)
     assert 'href="office.css"' in html and 'src="office.js"' in html
-    assert "scene.js" not in html
 
 
 def test_shell_reserves_space():
@@ -90,8 +89,7 @@ async function check(browser, width) {
   if (mobile) {
     await el('[role=tab][data-tab=agents]').click();
     await page.keyboard.press('ArrowLeft');
-    assert(await el('#scene-panel').isVisible());
-    assert.equal(await page.evaluate(() => performance.getEntriesByType('resource').some(r => r.name.includes('/vendor/'))), false);
+    assert(await el('#office-panel').isVisible());
     await page.keyboard.press('ArrowLeft');
     assert.equal(await el('#composer-input').inputValue(), draft);
     assert.equal(await feed.evaluate(e => e.scrollTop), 250);
