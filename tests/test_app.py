@@ -321,3 +321,27 @@ def test_codex_models_come_from_config_and_cache(tmp_path, monkeypatch):
     assert codex_models() == ["b", "a", "c"]
     (tmp_path / "models_cache.json").write_text("[]", encoding="utf-8")
     assert codex_models() == ["b"]
+
+
+async def test_suggestions_float_over_the_panes(tmp_path):
+    app = CrewtopApp(demo=True, store=tmp_path, web_port=None)
+    async with app.run_test(size=(120, 30)) as p:
+        await p.pause()
+        box, menu, feed = app.query_one("#msg"), app.query_one("#suggest"), app.query_one("#feed")
+        before = feed.region, box.region
+        box.focus()
+        await p.press("slash")
+        await p.pause()
+        assert menu.display and (feed.region, box.region) == before
+        assert menu.region.bottom == box.region.y  # sits right on top of the input
+
+
+async def test_leaving_dashboard_keeps_usage_panel_as_it_was(tmp_path):
+    app = CrewtopApp(demo=True, store=tmp_path, web_port=None)
+    async with app.run_test(size=(160, 50)) as p:
+        await p.pause()
+        usage = app.query_one("#usage")
+        for keys, shown in ((("f4", "f4"), False), (("f5",), True), (("f4",), False), (("f4",), True)):
+            await p.press(*keys)
+            await p.pause()
+            assert usage.display is shown, keys

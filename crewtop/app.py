@@ -439,6 +439,7 @@ class MsgInput(CompletingArea):
             menu.add_option(Option(Text.assemble((f" {word:<28} ", f"bold {ACCENT}"), (text, MUTED)), id=word))
         if rows:
             menu.highlighted = 0
+            menu.styles.offset = (0, -min(len(rows) + 2, 8))  # floats above the box: the panes keep their size
 
     def pick(self) -> None:
         """Replace the word under the cursor with the highlighted row."""
@@ -975,7 +976,8 @@ class CrewtopApp(ManagerCore, App):
     #msg {{ height: auto; min-height: 3; max-height: 9; border: round {LINE}; border-title-color: {ACCENT}; background: ansi_default; }}
     #usage {{ height: 8; display: none; }}
     #usage.show {{ display: block; }}
-    #suggest {{ display: none; height: auto; max-height: 8; border: round {ACCENT}; background: ansi_default; padding: 0; }}
+    #usage.dashed {{ display: none; }}  /* the dashboard has its own token panels */
+    #suggest {{ display: none; overlay: screen; width: 100%; height: auto; max-height: 8; border: round {ACCENT}; background: #262626; padding: 0; }}
     #suggest > .option-list--option-highlighted {{ background: #37373d; }}
     #graph {{ width: 1fr; border: round {LINE}; border-title-color: {ACCENT}; background: ansi_default; }}
     #breakdown {{ height: 100%; width: 44; border: round {LINE}; border-title-color: {ACCENT}; background: ansi_default; }}
@@ -2006,7 +2008,7 @@ class CrewtopApp(ManagerCore, App):
     def action_dash(self) -> None:
         self.dash = not self.dash
         self.query_one("#main").set_class(self.dash, "dash")
-        self.query_one("#usage").display = not self.dash  # the dashboard has its own token panels
+        self.query_one("#usage").set_class(self.dash, "dashed")  # a class, so leaving does not force the F5 panel open
         if self.dash:
             self.spawn(self.refresh_dash_data())
         self.refresh_dash()
