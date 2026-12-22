@@ -303,7 +303,7 @@ def test_serve_opens_running_panel_without_new_server(monkeypatch, open_):
     monkeypatch.setattr(server, "running_panel", lambda: "http://127.0.0.1:1/?t=a")
     monkeypatch.setattr(server, "open_browser", opened.append)
     monkeypatch.setattr(server.web, "run_app", lambda *a, **k: pytest.fail("started a second server"))
-    server.serve(8000, True, open_)
+    server.serve(8000, False, open_)
     assert opened == (["http://127.0.0.1:1/?t=a"] if open_ else [])
 
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import logging
 import os
@@ -13,9 +14,11 @@ import gzip
 from email.utils import formatdate
 from stat import S_ISREG
 import shutil
+import socket
 import sys
 import time
 from collections import deque
+from contextlib import ExitStack
 from pathlib import Path
 
 from aiohttp import WSMsgType, web
@@ -984,7 +987,6 @@ def open_browser(url: str) -> None:
 
 
 def open_when_listening(port: int, url: str) -> None:
-    import socket
     import threading
 
     def run():
@@ -998,8 +1000,8 @@ def open_when_listening(port: int, url: str) -> None:
     threading.Thread(target=run, daemon=True).start()
 
 
-def serve(port: int = 8000, demo: bool = False, open_: bool = False) -> None:
-    if url := running_panel():
+def serve(port: int | None = None, demo: bool = False, open_: bool = False) -> None:
+    if not demo and (url := running_panel()):
         print(f"crewtop panel already running: {url}", flush=True)
         if open_:
             open_browser(url)
@@ -1017,7 +1019,23 @@ def serve(port: int = 8000, demo: bool = False, open_: bool = False) -> None:
         hub.agents = [a for a in Agent.load_all(STORE) if a.role != "manager" and a.belongs_to(Path(hub.cwd))]
         for a in hub.agents:
             a.status = "stopped"
-    print(f"crewtop panel: http://127.0.0.1:{port}/?t={token}", flush=True)
-    if open_:
-        open_when_listening(port, f"http://127.0.0.1:{port}/?t={token}")
-    web.run_app(make_app(hub, token, port), host="127.0.0.1", port=port, print=None)
+    with ExitStack() as stack:
+        if demo and port in (None, 0):
+            # Keep the port reserved through startup so the URL and Host guard match the listener.
+            sock = stack.enter_context(socket.socket())
+            try:
+                sock.bind(("127.0.0.1", 8000 if port is None else 0))
+            except OSError as exc:
+                if port is not None or exc.errno not in (errno.EADDRINUSE, errno.EACCES):
+                    raise
+                sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+            bind = {"sock": sock}
+        else:
+            port = 8000 if port is None else port
+            bind = {"host": "127.0.0.1", "port": port}
+        url = f"http://127.0.0.1:{port}/?t={token}"
+        print(f"crewtop panel: {url}", flush=True)
+        if open_:
+            open_when_listening(port, url)
+        web.run_app(make_app(hub, token, port), **bind, print=None)

@@ -2366,7 +2366,8 @@ class CrewtopApp(ManagerCore, App):
             self.say(f"web panel not started: {e}")
             return
         try:
-            write_state(self.web_url)
+            if not self.demo:
+                write_state(self.web_url)
         except OSError:
             pass  # only lets `crewtop --web` find this panel
         self.say(f"web panel:{self.web_url}  (F6 opens it in the browser)")
@@ -2383,7 +2384,8 @@ class CrewtopApp(ManagerCore, App):
         if self.web_runner:
             self.web = None
             from .web.server import clear_state
-            clear_state()
+            if not self.demo:
+                clear_state()
             try:
                 await asyncio.wait_for(self.web_runner.cleanup(), 5)
             except (asyncio.TimeoutError, OSError):
@@ -2422,9 +2424,11 @@ def main() -> None:
     p.add_argument("--no-open", action="store_true", help="--web: do not open the browser")
     p.add_argument("--no-web",action="store_true", help="do not serve the web panel from the terminal UI")
     p.add_argument("--host", default="127.0.0.1", help="--web bind address (default 127.0.0.1)")
-    p.add_argument("--port", type=int, default=8000, help="--web port (default 8000)")
+    p.add_argument("--port", type=int, help="--web port (default 8000)")
     p.add_argument("--no-splash", action="store_true", help="start without the opening animation")
     args = p.parse_args()
+    if args.port is None and not (args.web and args.demo):
+        args.port = 8000
     from_setup = args.command == "setup"
     if args.command == "setup":
         from . import setup_wizard
