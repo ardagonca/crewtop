@@ -654,7 +654,7 @@ class AgentMsg(Vertical):
         self.act = Collapsible(self.raw, title="Assigning tasks…", collapsed=True, classes="actions")
         self.act.display = False
         if who:
-            self.styles.border_left = ("thick", who[1])
+            self.styles.border_left = ("outer", who[1])
 
     def compose(self) -> ComposeResult:
         yield self.head
@@ -735,7 +735,8 @@ class FeedView(VerticalScroll):
 
     @staticmethod
     def head(m: dict, who) -> Text:
-        return Text.assemble((stamp(m) + " ", MUTED), (who[0], f"bold {who[1]}") if who else ("", ""))
+        name = (f"● {who[0]}  ", f"bold {who[1]}") if who else ("", "")
+        return Text.assemble(name, (stamp(m), MUTED))
 
     @staticmethod
     def _text(m: dict, who) -> Text:
@@ -987,8 +988,8 @@ class CrewtopApp(ManagerCore, App):
     #crumbs {{ height: 1; color: {MUTED}; background: ansi_default; padding: 0 1; border-bottom: none; }}
     #editor {{ height: 1fr; border: none; padding: 0; }}
     #diffbox {{ height: 1fr; border: round {LINE}; border-title-color: {ACCENT}; background: ansi_default; display: none; }}
-    #side {{ width: 46; }}
-    #cardsbox {{ height: 45%; border: round {LINE}; border-title-color: {ACCENT}; background: ansi_default; }}
+    #side {{ width: 44%; min-width: 46; max-width: 96; }}
+    #cardsbox {{ height: 40%; border: round {LINE}; border-title-color: {ACCENT}; background: ansi_default; }}
     #feed {{ height: 1fr; border: round {LINE}; border-title-color: {ACCENT}; padding: 0 1; background: ansi_default; }}
     #msg {{ height: auto; min-height: 3; max-height: 9; border: round {LINE}; border-title-color: {ACCENT}; background: ansi_default; }}
     #usage {{ height: 8; display: none; }}
@@ -1020,14 +1021,15 @@ class CrewtopApp(ManagerCore, App):
     #main.zen #explorer, #main.zen #side {{ display: none; }}
     #main.noexp #explorer {{ display: none; }}
     #msg:focus, #cardsbox:focus-within, #feed:focus-within {{ border: round {ACCENT}; }}
-    .msg {{ height: auto; margin-bottom: 1; padding: 0 1; border-left: thick {MUTED}; }}
-    .user {{ border-left: thick {ACCENT}; }}
-    .info {{ border-left: thick {LINE}; }}
-    .error {{ border-left: thick {RED}; }}
+    .msg {{ height: auto; margin-bottom: 1; padding: 0 1; border-left: outer {MUTED}; }}
+    .user {{ border-left: outer {ACCENT}; background: #33302e; }}
+    .info {{ border-left: outer {LINE}; }}
+    .error {{ border-left: outer {RED}; }}
     .assistant Markdown {{ padding: 0; margin: 0; background: ansi_default; }}
-    .tool {{ border: none; border-left: thick {YELLOW}; padding: 0; color: {YELLOW}; background: ansi_default; }}
-    .toolerr {{ border-left: thick {RED}; color: {RED}; }}
-    CollapsibleTitle {{ color: {YELLOW}; background: ansi_default; padding: 0 1; }}
+    .assistant MarkdownBlock:last-child {{ margin-bottom: 0; }}
+    .tool {{ border: none; border-left: outer {LINE}; padding: 0; color: {MUTED}; background: ansi_default; }}
+    .toolerr {{ border-left: outer {RED}; color: {RED}; }}
+    CollapsibleTitle {{ color: {MUTED}; background: ansi_default; padding: 0 1; }}
     .toolerr CollapsibleTitle {{ color: {RED}; }}
     ModalScreen {{ align: center middle; }}
     .dlg {{ width: 70; height: auto; max-height: 96%; overflow-y: auto; border: round {ACCENT}; background: ansi_default; padding: 1 2; }}
@@ -1039,7 +1041,7 @@ class CrewtopApp(ManagerCore, App):
     .-short #usage.show, .-short #d-ctx {{ display: none; }}
     .-short .dlg {{ padding: 0 1; max-height: 100%; }}
     .-narrow #explorer {{ width: 24; }}
-    .-narrow #side {{ width: 38; }}
+    .-narrow #side {{ width: 44%; min-width: 40; }}
     .-tiny #explorer, .-mini #explorer {{ display: none; }}
     .-mini #side {{ display: none; }}  /* F7 shows the agents */
     .-mini #main.agents #side {{ display: block; }}
