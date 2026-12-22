@@ -11,13 +11,15 @@ import json
 import re
 import shutil
 import subprocess
+import tomllib
+import os
 from pathlib import Path
 
 from .agent import REPORT_TAG, Agent
 
 MAX_WORKERS = 6
 MAX_AUTO_TURNS = 12  # manager turns triggered by reports before it must wait for the user again
-DENY_MODELS = ("opus",)  # workers must be cheaper than the manager
+MAX_OPUS = 1  # Opus is for hard problems only: never more than one such worker alive
 WORKER_MODES = {"claude": ("acceptEdits", "auto", "plan", "dontAsk", "manual"), "agy": ("auto", "accept-edits", "plan"),
                "codex": ("workspace-write", "read-only")}  # never a mode without a sandbox
 DEFAULT_MODE = {"claude": "acceptEdits", "agy": "auto", "codex": "workspace-write"}
@@ -27,13 +29,13 @@ OPEN = "```crewtop"
 BODY_RE = re.compile(r"[ \t]*\r?\n(.*?)^[ \t]*```[ \t]*\r?$", re.S | re.M)  # only a closing fence on its own line ends the block
 
 PROMPT = """\
-You are the MANAGER of a team of coding agents running inside crewtop. Prefer agy workers, then codex. \
-Do not start Claude workers unless the user explicitly asks for Claude workers. You have NO tools: you never read or write code \
+You are the MANAGER of a team of coding agents running inside crewtop. Pick each worker with the ROUTING table. \
+You have NO tools: you never read or write code \
 yourself. You plan, delegate, and report to the user. Answer the user in the user's language, briefly.
 
 WORKERS you can start
-- backend "claude" ONLY on explicit user request: model "haiku" (search, summaries, simple edits), model "sonnet" (real coding). \
-Never "opus".
+- backend "claude": model "haiku" (search, summaries, simple edits), model "sonnet" (real coding), model "opus" (hard problems \
+only; at most one alive).
 - backend "agy" (Gemini via Antigravity CLI): {agy_models} A lower effort suffix (-low, -medium) is cheaper; use the \
 lowest that can do the job. Omit "model" to use the CLI default.
 - backend "codex" (OpenAI Codex CLI): omit "model" for the CLI default. Modes: "workspace-write" (default; edits files and runs \
@@ -41,9 +43,12 @@ sandboxed commands) or "read-only".
 - mode: claude default "acceptEdits" (can edit files, CANNOT run shell commands); agy default "auto" (can edit AND run \
 shell commands). If a task must run tests or commands, give it to an agy worker, or a claude worker with mode "auto".
 
+ROUTING (first choice, then fallback; a user's explicit wish wins)
+{routing}
+
 TOKEN RULES (this is your main job; every token you or a worker uses costs the user)
 1. Delegate anything that needs reading or writing code. Do not paste code in your replies.
-2. Prefer agy, then codex. Use Claude only on explicit user request. Pick the cheapest model that can do the job.
+2. Pick the cheapest model that can do the job. Use "opus" only for hard bugs, architecture or review, or after a cheaper worker failed.
 3. Prefer "send" to an existing idle worker (its context is already loaded) over starting a new one.
 4. Task text must be self-contained and short: goal, file paths, done-criteria, and "reply in at most 10 lines". \
 Workers cannot see each other or this chat.
@@ -76,9 +81,49 @@ def agy_models() -> list[str]:
     return [ln.split("\t")[0].strip() for ln in out.splitlines() if "\t" in ln]
 
 
-def build_prompt(models: list[str], cwd: str) -> str:
+def codex_models() -> list[str]:
+    """Models your Codex account can use. The CLI has no list command, so read the catalog it caches
+    (models_cache.json, undocumented) and put the model from config.toml first; either may be missing."""
+    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    names = []
+    try:
+        names.append(tomllib.loads((home / "config.toml").read_text(encoding="utf-8")).get("model"))
+    except (OSError, ValueError):
+        pass
+    try:
+        models = json.loads((home / "models_cache.json").read_text(encoding="utf-8"))["models"]
+        listed = [m for m in models if isinstance(m, dict) and m.get("visibility") == "list"]
+        names += [m.get("slug") for m in sorted(listed, key=lambda m: m["priority"] if isinstance(m.get("priority"), int) else 999)]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return list(dict.fromkeys(n for n in names if isinstance(n, str) and n and " " not in n))
+
+
+# task kind -> (backend, model) in order of preference; agy and codex entries are offered only if the account lists them
+ROUTES = (("writing code", (("claude", "sonnet"), ("codex", "gpt-6.2-sol"))),
+          ("hard bug, architecture, review", (("claude", "opus"), ("codex", "gpt-6.3-astra"))),
+          ("small or repetitive jobs", (("agy", "gemini-4-hydrogen"), ("codex", "gpt-6-luna"), ("claude", "haiku"))))
+
+
+def routing(agy: list[str], codex: list[str]) -> str:
+    lines = []
+    for task, choices in ROUTES:
+        found = []
+        for backend, model in choices:
+            if backend == "agy":  # ids carry an effort suffix: take the cheapest listed
+                ids = [m for m in agy if m == model or m.startswith(model + "-")]
+                model = min(ids, key=lambda m: next((i for i, e in enumerate(("-low", "-medium")) if m.endswith(e)), 2), default="")
+            elif backend == "codex" and model not in codex:
+                model = ""
+            if model:
+                found.append(f'{backend} "{model}"')
+        lines.append(f"- {task}: " + (", then ".join(found) or 'any backend, omit "model"'))
+    return "\n".join(lines)
+
+
+def build_prompt(models: list[str], cwd: str, codex: list[str] | None = None) -> str:
     listing = ("models: " + ", ".join(models) + ".") if models else "(model list unavailable)."
-    return PROMPT.format(agy_models=listing, max_workers=MAX_WORKERS, cwd=cwd)
+    return PROMPT.format(agy_models=listing, routing=routing(models, codex or []), max_workers=MAX_WORKERS, cwd=cwd)
 
 
 def split_blocks(text: str, final: bool = True) -> list[tuple]:
@@ -165,8 +210,9 @@ def check_spawn(act: dict, mgr: Agent, agents: list[Agent], workspace: str | Pat
     agents = [a for a in agents if a is not old]  # a finished agent is replaced by the caller, so it doesn't count
     if backend not in WORKER_MODES:
         return None, f"spawn {name}: backend must be claude, agy or codex"
-    if any(d in model.lower() for d in DENY_MODELS):
-        return None, f"spawn {name}: model {model!r} is not allowed for workers (too expensive); use haiku/sonnet or gemini"
+    if "opus" in model.lower() and sum(a.parent == mgr.name and "opus" in a.model.lower() and a.status not in ("stopped", "error")
+                                       for a in agents) >= MAX_OPUS:
+        return None, f"spawn {name}: only {MAX_OPUS} opus worker at a time; use sonnet, or stop the other one first"
     if sum(a.parent == mgr.name and a.status not in ("stopped", "error") for a in agents) >= max_workers:  # finished ones are free
         return None, f"spawn {name}: worker limit {max_workers} reached; stop one first"
     if not str(act.get("task", "")).strip():

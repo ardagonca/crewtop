@@ -9,6 +9,7 @@ from .manager import turn_text
 
 DEFAULT_BACKEND, DEFAULT_MODEL = "agy", "gemini-pro-orchestrator"
 MODELS = (DEFAULT_MODEL,)
+PREFERRED_MODEL = "gemini-4-neon-high"  # used when the account has it and the user never chose a model
 SUMMARY = """Write a short handoff for a fresh manager session, at most 600 words.
 Include goals, decisions, open tasks, live agents (names, backend, cwd, status),
 important file/upload paths and unresolved questions. No actions or crewtop blocks.
@@ -33,6 +34,11 @@ class ManagerPolicy:
                 self.validate(data)
         except (OSError, ValueError, TypeError):
             pass
+
+    def prefer(self, models):
+        """Move off the built-in default to PREFERRED_MODEL; a saved choice (/manager-model) always wins."""
+        if not (self.store / "manager-settings.json").exists() and self.backend == "agy" and PREFERRED_MODEL in models:
+            self.model = PREFERRED_MODEL
 
     def view(self):
         return {"backend": self.backend, "backends": ["agy", "codex"], "model": self.model,

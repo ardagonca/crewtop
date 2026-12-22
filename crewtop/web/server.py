@@ -28,7 +28,7 @@ from ..manager_policy import ManagerPolicy
 from ..office import agent_color
 from ..quota import Quota
 from ..core import Limits, ManagerCore
-from ..manager import REPLACEABLE, agy_models, build_prompt
+from ..manager import REPLACEABLE, agy_models, build_prompt, codex_models
 from ..skills import expand, load as load_skills
 
 STATIC = Path(__file__).parent / "static"
@@ -355,8 +355,9 @@ class Hub(ManagerCore, Base):
     async def ensure_manager(self) -> Agent:
         if self.manager is None:
             models = [] if self.demo else await asyncio.to_thread(agy_models)
+            self.manager_policy.prefer(models)
             self.manager = Agent(name="manager", cwd=self.cwd, backend=self.manager_policy.backend, model=self.manager_policy.model, role="manager", status="idle", permission_mode="plan" if self.manager_policy.backend == "agy" else "read-only",
-                                 system_prompt=build_prompt(models, self.cwd))
+                                 system_prompt=build_prompt(models, self.cwd, [] if self.demo else codex_models()))
             self.agents.insert(0, self.manager)
         return self.manager
 

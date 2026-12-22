@@ -29,7 +29,9 @@ def test_spawn_policy(tmp_path):
     assert kw["model"] == "haiku" and kw["permission_mode"] == "acceptEdits" and kw["parent"] == "manager" and not why
     assert spawn(tmp_path)[0]["backend"] == "agy"  # cheap default
     assert spawn(tmp_path, backend="agy")[0]["permission_mode"] == "auto"
-    assert spawn(tmp_path, backend="claude", model="claude-opus-5-5")[0] is None  # workers must be cheaper than the manager
+    assert spawn(tmp_path, backend="claude", model="opus")[0]["model"] == "opus"
+    busy = [Agent(name="big", parent="manager", model="claude-opus-5-6", status="idle")]
+    assert "opus" in spawn(tmp_path, agents=busy, backend="claude", model="opus")[1]  # one at a time
     assert spawn(tmp_path, backend="claude", mode="bypassPermissions")[0]["permission_mode"] == "acceptEdits"  # never bypass
     assert spawn(tmp_path, backend="agy", mode="bypass")[0]["permission_mode"] == "auto"
     assert spawn(tmp_path, backend="gpt")[0] is None
@@ -65,8 +67,10 @@ def test_manager_command_is_lean_and_toolless():
 
 def test_prompt_mentions_models_and_rules():
     p = build_prompt(["gemini-helium-low", "gemini-4-neon-high"], "C:/proj")
-    assert "gemini-helium-low" in p and "C:/proj" in p and "Never \"opus\"" in p and "```crewtop" in p
+    assert "gemini-helium-low" in p and "C:/proj" in p and "ROUTING" in p and "```crewtop" in p
     assert "unavailable" in build_prompt([], "x")
+    p = build_prompt(["gemini-4-hydrogen-high", "gemini-4-hydrogen-low"], "x", ["gpt-6.3-astra"])
+    assert 'agy "gemini-4-hydrogen-low"' in p and 'codex "gpt-6.3-astra"' in p and "gpt-6.2-sol" not in p
 
 
 def test_report_and_turn_text():

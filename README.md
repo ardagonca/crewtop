@@ -100,7 +100,7 @@ The manager runs with restricted tools: it does not read or write code. It plans
 Limits enforced by crewtop:
 
 - At most 6 workers, and at most 12 automatic manager turns without a message from you
-- Workers cannot use Opus or a mode without a sandbox
+- At most one Opus worker at a time (for hard problems); no worker runs in a mode without a sandbox
 - Workers stay inside the manager's folder
 - Claude workers start without your MCP servers, which keeps their turns much cheaper
 

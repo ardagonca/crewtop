@@ -11,7 +11,6 @@ import re
 import subprocess
 import sys
 import time
-import tomllib
 import webbrowser
 from dataclasses import dataclass
 from datetime import datetime
@@ -42,7 +41,7 @@ from .code import CodeArea, CompletingArea
 from .office import OfficeView
 from .agent import BACKENDS, REPORT_TAG, STORE, Agent
 from .core import Limits, ManagerCore, parse_amount
-from .manager import agy_models, build_prompt, parse_block, split_blocks, summarize
+from .manager import agy_models, build_prompt, codex_models, parse_block, split_blocks, summarize
 from .manager_policy import DEFAULT_MODEL
 from .notify import toast
 from .parser import Event
@@ -286,24 +285,6 @@ def fuzzy(q: str, s: str) -> float | None:
         score += 2 if j == 0 or s[j - 1] in "/\\._- " else 0  # word starts
         last, i = j, j + 1
     return score - len(s) * 0.01
-
-
-def codex_models() -> list[str]:
-    """Models your Codex account can use. The CLI has no list command, so read the catalog it caches
-    (models_cache.json, undocumented) and put the model from config.toml first; either may be missing."""
-    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
-    names = []
-    try:
-        names.append(tomllib.loads((home / "config.toml").read_text(encoding="utf-8")).get("model"))
-    except (OSError, ValueError):
-        pass
-    try:
-        models = json.loads((home / "models_cache.json").read_text(encoding="utf-8"))["models"]
-        listed = [m for m in models if isinstance(m, dict) and m.get("visibility") == "list"]
-        names += [m.get("slug") for m in sorted(listed, key=lambda m: m["priority"] if isinstance(m.get("priority"), int) else 999)]
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
-    return list(dict.fromkeys(n for n in names if isinstance(n, str) and n and " " not in n))
 
 
 def list_files(root: Path, limit: int = MAX_FILES) -> list[Path]:
@@ -2245,8 +2226,9 @@ class CrewtopApp(ManagerCore, App):
         self.say("♛ preparing manager (reading the agy model list)…")
         models = [] if self.demo else await asyncio.to_thread(agy_models)
         cwd = str(self.root)
+        self.manager_policy.prefer(models)
         m = Agent(name="manager", cwd=cwd, backend=self.manager_policy.backend, model=self.manager_policy.model, role="manager", status="idle", permission_mode="plan" if self.manager_policy.backend == "agy" else "read-only",
-                  system_prompt=build_prompt(models, cwd))
+                  system_prompt=build_prompt(models, cwd, [] if self.demo else codex_models()))
         self.agents.insert(0, m)
         self.save(m)
         self.say(f"♛ manager ready ({m.model}, no tools). Every command without @ now goes to it; it delegates to sub-agents.")

@@ -251,3 +251,12 @@ async def test_tui_commands_and_persisted_handoff(tmp_path):
     app.manager_policy.compact = AsyncMock()
     await app.run_command("compact", "")
     app.manager_policy.compact.assert_awaited_once_with(m)
+
+
+def test_preferred_model_only_without_a_saved_choice(tmp_path):
+    p = ManagerPolicy(None, tmp_path)
+    p.prefer(["gemini-4-neon-high"])
+    assert p.model == "gemini-4-neon-high"
+    p.update({"model": "gemini-pro-orchestrator"})
+    p.prefer(["gemini-4-neon-high"])
+    assert p.model == "gemini-pro-orchestrator"
