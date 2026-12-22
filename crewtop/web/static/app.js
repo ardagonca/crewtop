@@ -2353,6 +2353,11 @@
     }
     if (fresh) list.push(msg);
     else list[index] = msg;
+    if (dom.officePanel.open) {
+      document.dispatchEvent(new CustomEvent('crewtop-message', { detail: {
+        name: name === MANAGER_KEY ? 'manager' : name, role: normalizeRole(msg.role), text: extractMessageText(msg), fresh: fresh
+      } }));
+    }
 
     if (state.selected !== name) {
       if (fresh) {
