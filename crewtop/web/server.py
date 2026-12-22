@@ -22,6 +22,7 @@ from aiohttp import WSMsgType, web
 
 from ..adapters import AgyAdapter, ClaudeCodeAdapter, CodexAdapter, DemoAdapter
 from ..agent import BACKENDS, REPORT_TAG, STORE, Agent
+from ..app import CrewtopApp, NEXT_MODE
 from .. import uploads
 from ..workspace import Workspace, manager_message
 from ..manager_policy import ManagerPolicy
@@ -94,9 +95,23 @@ def item(i: int, m: dict) -> list[dict]:
              "attachments": m.get("attachments", [])}]
 
 
+def permission_view(a: Agent) -> dict:
+    if a.status != "waiting" or a.role == "manager":
+        a._web_wait = None
+        return {}
+    # Runtime-only, so a replacement worker never inherits a previous approval.
+    key = (a.id, a.turns, a.backend, a.permission_mode)
+    wait = getattr(a, "_web_wait", None)
+    if not wait or wait[0] != key:
+        a._web_wait = wait = (key, secrets.token_urlsafe(24))
+    mode = NEXT_MODE.get(a.backend, {}).get(a.permission_mode)
+    return {"waiting_id": wait[1], "next_mode": mode,
+            "allow_disabled_reason": None if mode else "No safe permission step is available."}
+
+
 def view(a: Agent) -> dict:
     task = next((m["text"] for m in a.messages if m["role"] == "user" and not m.get("report")), "")
-    return {"name": a.name, "backend": a.backend, "model": a.model, "mode": a.permission_mode, "cwd": a.cwd, "status": a.status,
+    return {**permission_view(a), "name": a.name, "backend": a.backend, "model": a.model, "mode": a.permission_mode, "cwd": a.cwd, "status": a.status,
             "tokens": a.total_tokens, "cost": None if a.backend in NO_COST else a.cost, "task": task, "color": agent_color(a.name)}
 
 
@@ -215,6 +230,11 @@ class Base:
 
 
 class Hub(ManagerCore, Base):
+    # Run the terminal's F8 flow against this host's adapters, save and submit.
+    allow = CrewtopApp.allow
+    set_mode = CrewtopApp.set_mode
+    say = staticmethod(log.info)
+
     claude_q: tuple[dict, float] = ({}, 0)
 
     def claude_quota(self):
@@ -689,6 +709,33 @@ def make_app(hub: Hub, token: str, port: int) -> web.Application:
         hub.spawn(hub.submit(a, str(d.get("text", "")), files))
         return web.json_response({"ok": True})
 
+    async def permission(req):
+        d = await body(req)
+        a = agent_or_404(req)
+        decision, waiting_id = d.get("decision"), d.get("waiting_id")
+        if decision not in ("allow", "deny") or not isinstance(waiting_id, str) or not waiting_id:
+            raise web.HTTPBadRequest(text="expected allow or deny and a waiting_id")
+        pending = permission_view(a)
+        if pending.get("waiting_id") != waiting_id:
+            raise web.HTTPConflict(text="worker is no longer waiting for this decision")
+        if decision == "allow" and not pending["next_mode"]:
+            raise web.HTTPConflict(text=pending["allow_disabled_reason"])
+
+        # Consume before the first await, including while the old adapter stops.
+        a._web_wait = None
+        host = hub.app if isinstance(hub, Bridge) else hub
+        if decision == "allow":
+            await host.allow(a.name)
+        else:
+            a.status = "idle"
+            host.save(a)
+        if isinstance(hub, Bridge):
+            host.refresh_ui()
+            hub.sync()
+        else:
+            hub.emit({"type": "agent", "agent": hub.view(a)})
+        return web.json_response({"ok": True, "agent": hub.view(a)})
+
     async def stop(req):
         await hub.stop_agent(agent_or_404(req))
         return web.json_response({"ok": True})
@@ -837,6 +884,7 @@ def make_app(hub: Hub, token: str, port: int) -> web.Application:
         web.get("/api/fs", fs), web.get("/api/skills", skills),
         web.get("/api/meta", meta), web.get("/api/agents", agents), web.post("/api/agents", create),
         web.post("/api/agents/{name}/send", send), web.post("/api/agents/{name}/stop", stop),
+        web.post("/api/agents/{name}/permission", permission),
         web.delete("/api/agents/{name}", delete), web.get("/api/agents/{name}/feed", feed), web.get("/api/usage", usage), web.get("/api/quota", quota_route), web.get("/api/stats", stats_get),
         web.get("/api/manager", mgr_get), web.post("/api/manager", mgr_post), web.get("/ws", ws), web.get("/", index),
         web.get("/{asset:.*}", index)])
