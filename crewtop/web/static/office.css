@@ -1,7 +1,7 @@
 /* Agent office: the panel frame is in app.css, the room itself is drawn by office.js */
 #office-panel .office-body { position: absolute; inset: 44px 0 0; display: flex; flex-direction: column; }
-#office-stage { flex: 1; min-height: 0; overflow-x: auto; overflow-y: hidden; }
-#office-canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
+#office-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+#office-canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; touch-action: none; }
 #office-chips { display: flex; gap: 8px; padding: 8px 12px; overflow-x: auto; flex-shrink: 0; border-top: 1px solid var(--border); }
 .office-chip { display: flex; align-items: center; gap: 8px; flex-shrink: 0; max-width: 260px; min-height: 36px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 18px; background: transparent; color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
 .office-chip[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
@@ -18,3 +18,6 @@
 #office-panel [data-state="waiting"] { color: var(--st-waiting-fg); }
 #office-panel [data-state="error"] { color: var(--st-error-fg); }
 #office-panel :is([data-state="idle"], [data-state="paused"]) { color: var(--text-secondary); }
+.office-zoom { position: absolute; left: 12px; bottom: 12px; display: flex; gap: 6px; }
+.office-zoom button { min-width: 40px; height: 40px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--bg-elevated); color: inherit; font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
+.office-zoom button:disabled { opacity: .45; cursor: default; }

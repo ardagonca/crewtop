@@ -287,7 +287,11 @@
     <details id="office-panel">
       <summary><span>Agent office</span><span class="office-close">Close</span></summary>
       <div class="office-body">
-        <div id="office-stage"><canvas id="office-canvas" role="img" aria-label="Isometric office: agents work at their desks and wander while idle"></canvas></div>
+        <div id="office-stage"><canvas id="office-canvas" role="img" aria-label="Isometric office: agents work in their cubicles and spend their free time in the lounge, cafe and games corner"></canvas>
+          <div class="office-zoom" role="group" aria-label="Zoom">
+            <button type="button" id="office-zoom-in" aria-label="Zoom in">+</button><button type="button" id="office-zoom-out" aria-label="Zoom out">&minus;</button><button type="button" id="office-zoom-fit">Fit</button>
+          </div>
+        </div>
         <div id="office-chips" aria-label="Agents in the office"></div>
       </div>
       <div id="office-card" hidden></div>

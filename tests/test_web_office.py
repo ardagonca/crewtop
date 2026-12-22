@@ -64,6 +64,18 @@ async function check(browser, width) {
   agents = agents.slice(0, 3);
   await page.waitForFunction(() => document.querySelectorAll('.office-chip').length === 3);
 
+  // zoom in, drag the room around (a drag must not select anybody) and go back
+  await el('#office-zoom-in').click();
+  assert.equal(await el('#office-zoom-fit').isEnabled(), true);
+  const box = await el('#office-stage').boundingBox();
+  await page.mouse.move(box.x + 100, box.y + 100);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 160, box.y + 140, {steps: 4});
+  await page.mouse.up();
+  assert.equal(await el('#office-card').isVisible(), false);
+  while (await el('#office-zoom-out').isEnabled()) await el('#office-zoom-out').click();
+  assert.equal(await el('#office-zoom-fit').isEnabled(), false);
+
   // pick an agent, then open its chat
   await el('.office-chip').nth(1).click();
   assert.equal(await el('#office-card strong').innerText(), 'agent1');

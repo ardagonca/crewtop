@@ -336,7 +336,7 @@
       });
     },
     arcade: function (o) {
-      var c = '#4a3a8c';
+      var c = o.n ? '#a83a4a' : '#4a3a8c';
       prism(0, -6, 0, 12, 9, 84, solid(c));
       paint(0, -6, 0, 12, 9, 1, 3, 10, 12, 60, function (i, j) { return (i + j >> 2) % 4 === 0 ? hex('#ff7a4d') : (i + j >> 2) % 4 === 2 ? hex('#ffcf3f') : hex('#2b2158'); });
       paint(0, -6, 0, 12, 9, -1, 1, 72, 22, 10, hex('#ffcf3f')); paint(0, -6, 0, 12, 9, -1, 3, 74, 18, 6, function (i, j) { return rnd(i >> 1, j >> 1) > 0.45 ? hex('#d9453a') : hex('#ffe58a'); });
@@ -344,7 +344,7 @@
       paint(0, -6, 0, 12, 9, -1, 3, 44, 18, 23, function (i, j) { return rnd(i * 7 + 1, j * 3 + (o.f >> 2)) > 0.96 ? WHITE : hex('#16204a'); });
       [0, 1, 2, 3, 4, 5].forEach(function (n) { paint(0, -6, 0, 12, 9, -1, 5 + n % 3 * 5 + o.f % 3, 59 - (n > 2 ? 5 : 0), 3, 2, hex(n > 2 ? '#ff6f91' : '#6fe08f')); });
       paint(0, -6, 0, 12, 9, -1, 4 + (o.f * 2) % 14, 46, 4, 2, hex('#8fd8ff')); paint(0, -6, 0, 12, 9, -1, 6 + (o.f * 5) % 12, 48 + (o.f * 3) % 9, 1, 2, WHITE);
-      layer(INK, function () { prism(0, 6, 30, 12, 5, 6, solid('#6a57b8')); });
+      layer(INK, function () { prism(0, 6, 30, 12, 5, 6, solid(o.n ? '#d9604c' : '#6a57b8')); });
       [[-13, -31, '#e0483a'], [-2, -27, '#6fe08f'], [2, -25, '#ffcf3f']].forEach(function (b, n) { if (!n) { rect(b[0], b[1] - 5, 1, 6, INK); ball(b[0], b[1] - 6, 2, 2, hex(b[2])); } else rect(b[0], b[1], 3, 2, hex(b[2])); });
       paint(0, -6, 0, 12, 9, -1, 6, 8, 12, 14, hex('#2b2158')); paint(0, -6, 0, 12, 9, -1, 11, 12, 2, 5, hex('#ffcf3f'));
     },
@@ -365,6 +365,113 @@
       mug(14, -12, hex('#f5f1e8'));
       layer(hex('#3a5a7a'), function () { form([[-31, 0, 5], [-27, -1, 6], [-22, -1, 6], [-20, 1, 4]], hex('#9fc4df')); });
       [[-3, -40], [3, -44], [8, -39]].forEach(function (f, n) { limb([[2, -30], [f[0], f[1]]], 1.2, 1.2, hex('#4f8f45')); layer(hex('#7a4a10'), function () { ball(f[0], f[1], 3, 3, hex(['#ffd34d', '#ff8fa8', '#ffffff'][n])); }); dot(f[0], f[1], hex('#e08a2f')); });
+    },
+    divider: function (o) { // cubicle wall in its owner's colour; n < 10 stands along c, the others along r
+      var side = o.n < 10 ? -1 : 1, a = side < 0 ? 16 : 2, b = side < 0 ? 2 : 16, n = o.n % 10;
+      var cloth = mix(o.color ? hex(o.color) : hex('#9a968c'), hex('#5d5a58'), 0.38), frame = wood('#a8733e', 5);
+      function weave(k) { return function (i, z) { return tone(cloth, k * ((i + z) % 2 ? 0.95 : 1.04)); }; }
+      prism(0, 0, 0, a, b, 44, { top: frame.top, left: weave(0.96), right: weave(0.8) });
+      paint(0, 0, 0, a, b, side, 0, 0, 32, 5, side < 0 ? frame.left : frame.right);
+      prism(0, 0, 44, a, b, 3, frame);
+      function pin(i, k, w, h, c) { paint(0, 0, 0, a, b, side, i, k, w, h, tone(hex(c), 0.55)); paint(0, 0, 0, a, b, side, i + 1, k + 1, w - 2, h - 2, hex(c)); }
+      if (n === 1) { pin(4, 22, 11, 14, '#fff6d8'); pin(18, 26, 9, 9, '#ffe066'); paint(0, 0, 0, a, b, side, 6, 28, 7, 1, hex('#8a8478')); paint(0, 0, 0, a, b, side, 6, 31, 7, 1, hex('#8a8478')); paint(0, 0, 0, a, b, side, 6, 25, 5, 1, hex('#8a8478')); }
+      if (n === 2) { pin(7, 18, 18, 18, '#7ec4e8'); paint(0, 0, 0, a, b, side, 8, 19, 16, 6, hex('#5f9a55')); paint(0, 0, 0, a, b, side, 18, 29, 4, 4, hex('#ffe066')); }
+      if (n === 3) { pin(5, 24, 9, 9, '#ff9ab0'); pin(16, 21, 9, 9, '#a8e6a1'); pin(19, 32, 8, 8, '#fff6d8'); }
+      if (n === 4) { pin(10, 17, 13, 20, '#2f2a38'); paint(0, 0, 0, a, b, side, 13, 24, 7, 7, hex('#e08a5f')); paint(0, 0, 0, a, b, side, 13, 20, 7, 1, WHITE); }
+    },
+    glass: function (o) { // office partition: wooden foot, dark frame, see-through panes
+      var side = o.n < 10 ? -1 : 1, end = o.n % 10;
+      for (var i = 0; i < 32; i++) {
+        var x = side < 0 ? i - 16 : i - 16, y = side < 0 ? Math.floor((i + 1) / 2) - 8 : 8 - Math.floor((i + 1) / 2);
+        for (var z = 0; z < 82; z++) {
+          var foot = z < 14, bar = z > 78 || z === 14 || z === 15 || i % 32 < 2 || (end && i > 29) || z === 56;
+          dot(x, y - z, foot ? tone(hex('#8a5531'), (side < 0 ? 0.95 : 0.7) * (z === 13 ? 1.25 : 1)) : bar ? hex(side < 0 ? '#3f444e' : '#2f333b') : (i + z) % 40 < 5 ? 0x66ffffff : 0x30ffe9cf);
+        }
+        dot(x, y - 82, hex('#6d7480')); dot(x, y - 83, hex('#565c67'));
+      }
+    },
+    podrug: function (o) {
+      var c = o.color ? mix(hex(o.color), hex('#8a857a'), 0.35) : hex('#a5a196');
+      prism(0, 0, 0, 45, 45, 1, { top: function (i, j) { var d = Math.min(i, j, 89 - i, 89 - j); return d < 1 ? tone(c, 0.5) : d > 4 && d < 7 ? tone(c, 1.5) : tone(c, 0.9 + ((i >> 1) + (j >> 1)) % 2 * 0.06); }, left: tone(c, 0.5), right: tone(c, 0.5) });
+    },
+    own: function (o) { // what somebody keeps in the corner of their own place
+      var n = o.n % 6;
+      if (n === 0) return PLANT[1](0, 2);
+      if (n === 1) { // guitar on a stand
+        layer(INK, function () { limb([[-6, 2], [0, -14], [7, 2]], 2, 2, hex('#3a3e47')); });
+        layer(INK, function () { ball(0, -14, 10, 9, hex('#c9783a')); ball(0, -27, 7, 7, hex('#c9783a')); }); ball(0, -20, 3, 3, hex('#3b2618'));
+        layer(INK, function () { limb([[0, -30], [1, -62]], 4, 3, hex('#5a3620')); form([[-70, -2, 5], [-62, -1, 4]], hex('#3b2618')); }); rect(-3, -11, 7, 2, hex('#3b2618')); for (var y = -60; y < -11; y += 1) dot(1, y, hex('#d9cdbb'));
+        return;
+      }
+      if (n === 2) { // drawers with a trophy
+        prism(0, 0, 0, 13, 11, 30, wood(OAK, 31)); [2, 16].forEach(function (k) { drawer(0, 0, 0, 13, 11, -1, 2, k, 22, 12, hex('#b87f45')); });
+        layer(hex('#7a5208'), function () { form([[-52, -7, 7], [-46, -6, 6], [-42, -2, 2], [-38, -2, 2], [-36, -5, 5]], GOLD); limb([[-7, -50], [-11, -47], [-6, -44]], 2, 2, GOLD); limb([[7, -50], [11, -47], [6, -44]], 2, 2, GOLD); }); return;
+      }
+      if (n === 3) return PLANT[0](0, 2);
+      if (n === 4) { // record player on a cabinet
+        prism(0, 0, 0, 14, 11, 26, wood(WALNUT, 33)); drawer(0, 0, 0, 14, 11, -1, 2, 3, 24, 20, hex('#7b4a29'));
+        layer(INK, function () { prism(0, 0, 26, 11, 9, 6, solid('#c94f3d')); }); layer(0, function () { ball(-1, -34, 11, 5, hex('#22222a')); ball(-1, -34, 3, 1, hex('#ffcf3f')); }); limb([[11, -36], [6, -33]], 1.5, 1.5, hex('#d9dde3')); return;
+      }
+      PLANT[2](0, 2);
+    },
+    trophies: function () { // glass cabinet against the left wall
+      prism(-6, 0, 0, 9, 15, 78, wood(WALNUT, 41));
+      for (var k = 0; k < 3; k++) {
+        paint(-6, 0, 0, 9, 15, 1, 2, 6 + k * 24, 26, 20, hex('#3a2415'));
+        (function (kk) { [[4, '#ffcf3f'], [12, '#c9ced6'], [20, '#d98a4a']].forEach(function (t, n) { if ((n + kk) % 3 === 2) { paint(-6, 0, 0, 9, 15, 1, t[0], 6 + kk * 24, 6, 9, hex(['#c94f3d', '#3f7fa8', '#5f9a55'][kk])); return; } paint(-6, 0, 0, 9, 15, 1, t[0] + 1, 6 + kk * 24, 4, 2, tone(hex(t[1]), 0.7)); paint(-6, 0, 0, 9, 15, 1, t[0] + 2, 8 + kk * 24, 2, 4, hex(t[1])); paint(-6, 0, 0, 9, 15, 1, t[0], 12 + kk * 24, 6, 5, hex(t[1])); }); })(k);
+      }
+      herb(-6, -82, hex('#e9e2d3'));
+    },
+    fridge: function () {
+      prism(0, -2, 0, 14, 12, 84, solid('#d9574a'));
+      drawer(0, -2, 0, 14, 12, -1, 1, 3, 26, 48, hex('#e0685a'), false); drawer(0, -2, 0, 14, 12, -1, 1, 53, 26, 28, hex('#e0685a'), false);
+      paint(0, -2, 0, 14, 12, -1, 22, 34, 2, 12, hex('#f1f4f7')); paint(0, -2, 0, 14, 12, -1, 22, 56, 2, 10, hex('#f1f4f7'));
+      [[5, 38, '#ffe066'], [10, 30, '#8fd8ff'], [6, 66, '#a8e6a1']].forEach(function (m) { paint(0, -2, 0, 14, 12, -1, m[0], m[1], 6, 6, hex(m[2])); });
+      layer(INK, function () { prism(-2, -4, 84, 9, 7, 8, wood('#b5763f', 6)); });
+    },
+    sink: function () {
+      cabinet();
+      paintTop(6, 4, 22, 16, hex('#8f9692')); paintTop(8, 6, 18, 12, hex('#5f6663'));
+      limb([[2, -44], [2, -56], [-5, -57], [-6, -50]], 3, 2, hex('#d5dae0'));
+      herb(20, -31, hex('#3f7fa8'));
+    },
+    cafe: function (o) { // small round table
+      layer(INK, function () { ball(0, 1, 9, 4, hex('#3a3e47')); }); limb([[0, 0], [0, -30]], 4, 4, hex('#5a606c'));
+      layer(INK, function () { ball(0, -30, 21, 11, hex('#8a5531')); }); layer(0, function () { ball(0, -32, 21, 11, hex(o.n ? '#e8dcc6' : '#dda566')); });
+      layer(INK, function () { ball(0, -32, 21, 11, hex(o.n ? '#f3ead8' : '#dda566')); });
+      mug(-10, -33, hex('#e08a5f')); if (o.n) { layer(tone(hex('#c98f52'), 0.4), function () { ball(7, -33, 6, 3, hex('#f5f1e8')); ball(7, -36, 4, 2, hex('#c9783a')); }); } else { layer(hex('#3a5a7a'), function () { form([[-44, 4, 8], [-36, 3, 9], [-34, 4, 8]], hex('#9fc4df')); }); ball(6, -48, 3, 3, hex('#ff8fa8')); limb([[6, -45], [6, -42]], 1, 1, hex('#4f8f45')); }
+    },
+    stool: function (o) {
+      [[-8, 1], [8, 1], [0, 5], [0, -3]].forEach(function (f) { layer(INK, function () { limb([[f[0] * 0.5, -20 + f[1] * 0.5], [f[0], f[1]]], 3, 3, hex('#8a5531')); }); });
+      layer(INK, function () { ball(0, -20, 11, 6, hex('#7a2f2a')); }); layer(0, function () { ball(0, -22, 11, 6, hex('#c94f3d')); });
+      layer(INK, function () { ball(0, -22, 11, 6, hex('#d9604c')); });
+    },
+    armchair: function (o) {
+      var g = hex(['#d9973a', '#4f8fa8', '#b85a4a'][o.n % 3]);
+      prism(0, -9, 0, 15, 5, 44, { top: tone(g, 1.25), left: function (i, k) { return tone(g, i % 10 === 0 ? 0.72 : k > 38 ? 1.12 : 0.95); }, right: tone(g, 0.6) });
+      layer(INK, function () { arm(-13, g); });
+      layer(INK, function () { prism(0, 3, 0, 11, 11, 12, { top: g, left: function (i, k) { return k < 3 ? hex('#4a2f1c') : tone(g, 0.76); }, right: tone(g, 0.55) }); });
+      layer(tone(g, 0.35), function () { prism(0, 3, 12, 10, 10, 6, { top: tone(g, 1.2), left: tone(g, 0.95), right: tone(g, 0.68) }); });
+      layer(INK, function () { arm(13, g); });
+    },
+    side: function () { // side table with books
+      layer(INK, function () { ball(0, 0, 9, 4, hex('#5a3620')); }); limb([[0, -1], [0, -20]], 3, 3, hex('#5a3620'));
+      layer(INK, function () { ball(0, -21, 14, 7, hex('#b5763f')); });
+      layer(INK, function () { prism(-3, -3, 22, 7, 5, 3, solid('#3f7fa8')); }); layer(INK, function () { prism(-3, -3, 25, 6, 5, 3, solid('#e0a93c')); }); mug(8, -19, hex('#f5f1e8'));
+    },
+    planter: function (o) {
+      prism(0, 0, 0, 9, 16, 17, wood('#a8733e', 50 + o.n)); prism(0, 0, 17, 8, 15, 1, solid('#3b2618'));
+      [[7, -12], [0, -17], [-7, -22]].forEach(function (q, n) { var x = -q[0], y = q[1] - 2; leaves(-x, -20 - (n - 1) * 4, [[-10, 12, 0.6], [10, 12, 0.6], [-5, 21, 0.55], [6, 22, 0.55], [0, 27, 0.5]], 6, hex(['#4f9a4a', '#6fa83f', '#3f8f5a'][(n + o.n) % 3])); });
+      [[-6, -40], [5, -46], [9, -36]].forEach(function (f, n) { if (o.n % 2) layer(hex('#6b2440'), function () { ball(f[0], f[1], 3, 3, hex(['#ff8fa8', '#ffd34d', '#ffffff'][n])); }); });
+    },
+    pong: function (o) { // one third of a table tennis table, two tiles deep
+      var n = o.n;
+      if (n !== 1) [-24, 24].forEach(function (r) { layer(INK, function () { prism(n ? 6 : -6, r, 0, 2, 2, 24, solid('#5a606c')); }); });
+      prism(0, 0, 24, 16, 28, 3, {
+        top: function (i, j) { return j < 2 || j > 53 || (n === 0 && i < 2) || (n === 2 && i > 29) || Math.abs(j - 27.5) < 1 ? WHITE : tone(hex('#2f8f6a'), 0.96 + 0.06 * rnd(i >> 2, j >> 2)); },
+        left: hex('#1d5a42'), right: hex('#164534')
+      });
+      if (n === 1) for (var j = -30; j < 30; j++) for (var z = 0; z < 9; z++) dot(-j, Math.floor(j / 2) - 28 - z, z === 8 ? WHITE : (j + z) % 2 ? 0xccffffff : 0x55ffffff);
     },
     boxes: function () { // moving boxes nobody has unpacked
       layer(INK, function () { prism(0, 0, 0, 13, 11, 20, solid('#c79a63')); });
@@ -391,6 +498,9 @@
       layer(hex('#8a6420'), function () { form([[-112, -8, 8], [-110, -9, 9], [-88, -16, 16], [-86, -16, 16]], hex('#ffe3a0'), function (x, y, s) { return y > -88 || y < -110 ? 0.8 : s < 0.2 ? 1 : s > 0.75 ? 0.9 : 1.35; }); });
     }
   };
+  function paintTop(i0, j0, w, h, c) { // on the counter top, 32 high
+    for (var i = i0; i < i0 + w; i++) for (var j = j0; j < j0 + h; j++) { var u = i - 16, v = j - 15; dot(u - v, Math.floor((u + v) / 2) - 32, c); dot(u - v + 1, Math.floor((u + v) / 2) - 32, c); }
+  }
   function arm(c, g) {
     prism(c, 4, 0, 3, 13, 27, { top: function (i) { return tone(g, i < 3 ? 1.25 : 1.08); }, left: tone(g, 0.95), right: function (i, k) { return k > 20 ? tone(g, 0.8) : tone(g, (i + k) % 9 === 0 ? 0.5 : 0.62); } });
   }
@@ -457,6 +567,7 @@
       if (!sleeve) limbs([elbow, [elbow[0] + (end[0] - elbow[0]) * 0.2, elbow[1] + (end[1] - elbow[1]) * 0.2]], 6, 6, skin, 0);
     }
     function farArm() {
+      if (o.book) return armTo(false, [14, up(-44)], [17, up(-43)]);
       if (o.type) return armTo(false, [13, up(-45)], [23, up(-42) - (o.type === 2 ? 2 : 0)]);
       if (o.play) return armTo(false, [15, up(-47)], [20, up(-52) - (o.play === 2 ? 2 : 0)]);
       if (o.sit) return armTo(false, [13, up(-44)], [16, up(-36)]);
@@ -464,12 +575,14 @@
     }
     function nearArm() {
       if (o.wave) return armTo(true, [-21, up(-60)], [-24 + o.wave * 2, up(-80)]);
+      if (o.book) return armTo(true, [-12, up(-43)], [3, up(-39)]);
+      if (o.bat) { bat = [7, up(-50) - o.bat * 3]; return armTo(true, [-10, up(-43)], [3, up(-45) - o.bat * 3]); }
       if (o.type) return armTo(true, [-10, up(-43)], [6, up(-36) - (o.type === 1 ? 2 : 0)]);
       if (o.cup) { mugAt = [3, up(-48)]; return armTo(true, [-13, up(-43)], [0, up(-47)]); }
       if (o.sit) return armTo(true, [-12, up(-43)], [2, up(-34)]);
       armTo(true, [-14, up(-44)], [-13 + swing, up(-33)]);
     }
-    var swing = o.step === 1 ? -5 : o.step === 3 ? 5 : 0, mugAt = null;
+    var swing = o.step === 1 ? -5 : o.step === 3 ? 5 : 0, mugAt = null, bat = null;
 
     function torso() {
       layer(tone(shirt, 0.34), function () {
@@ -567,6 +680,8 @@
     head(); hairFront();
     if (o.wave) nearArm();
     if (mugAt) mug(mugAt[0] + 2, mugAt[1] + 1, WHITE);
+    if (bat) layer(INK, function () { limb([[bat[0] - 4, bat[1] + 5], [bat[0], bat[1]]], 3, 3, hex('#c98f52')); ball(bat[0] + 2, bat[1] - 4, 5, 5, hex('#d9364a')); });
+    if (o.book) { var bx = 9, by = up(-44); layer(INK, function () { form([[by - 7, bx - 9, bx - 1], [by + 5, bx - 8, bx]], hex('#c94f3d')); form([[by - 5, bx, bx + 8], [by + 7, bx, bx + 8]], hex('#b0402f')); }); }
   }
 
   // ---- the room ----------------------------------------------------------------------------------------------------------
@@ -617,11 +732,9 @@
         for (z = 0; z <= z1; z++) dot(x, foot - z, z === 0 || z === z1 || t === CAP - 1 ? INK : z >= WALL ? hex(side < 0 ? '#c4c8c9' : '#dfe2e2') : z === WALL - 1 ? hex('#7f8488') : tone(plank, (side < 0 ? 0.95 : 0.55) * (z % 24 === 0 ? 0.6 : 1)));
       }
     });
-    var b = R0.boss.c * 32;
-    pane(1, b - 32, 52, 96, 60, time);
-    for (i = b + 116; i + 76 < (C - 6) * 32; i += 120) pane(1, i, 54, 64, 54, time);
-    var door = (R - 2) * 32 - 6;
-    for (i = 188; i + 74 < door; i += 96) pane(-1, i, 54, 54, 52, time);
+    var plan = R0.decor;
+    plan.windows.forEach(function (w) { pane(w[0], w[1], w[2], w[3], w[4], time); });
+    var door = plan.door;
     // door
     wallRect(-1, door, 0, 46, 94, INK); wallRect(-1, door + 1, 0, 44, 93, tone(plank, 0.62)); wallRect(-1, door + 5, 0, 36, 88, INK);
     wallRect(-1, door + 6, 0, 34, 87, function (n, j) { return tone(hex('#b0683a'), 0.86 + 0.1 * rnd(n, j >> 4)); });
@@ -629,15 +742,23 @@
     wallRect(-1, door + 8, 40, 3, 6, GOLD); wallRect(-1, door + 8, 39, 3, 1, hex('#8a5a10'));
     wallRect(-1, door + 12, 97, 22, 10, INK); wallRect(-1, door + 13, 98, 20, 8, hex('#2f8f5b')); wallRect(-1, door + 16, 101, 14, 2, WHITE);
     // task board (its notes are live)
-    framed(-1, 76, 50, 96, 58, hex('#a9703f'), hex('#f4efe2')); [109, 139].forEach(function (n) { wallRect(-1, n, 56, 1, 46, hex('#cdbf9f')); });
-    [['#a89a8c', 84], ['#4fb878', 114], ['#eab03c', 144]].forEach(function (h) { wallRect(-1, h[1], 96, 20, 4, hex(h[0])); });
+    var bo = plan.board; framed(-1, bo, 50, 96, 58, hex('#a9703f'), hex('#f4efe2')); [bo + 33, bo + 63].forEach(function (n) { wallRect(-1, n, 56, 1, 46, hex('#cdbf9f')); });
+    [['#a89a8c', bo + 8], ['#4fb878', bo + 38], ['#eab03c', bo + 68]].forEach(function (h) { wallRect(-1, h[1], 96, 20, 4, hex(h[0])); });
     // poster of the crewtop bots
-    var s = (C - 5) * 32 + 14;
-    framed(1, s, 72, 74, 44, hex('#e08a5f'), function (n, j) { return tone(hex('#2a1d1a'), j > 25 ? 1.05 : 1); });
-    [[14, '#8aa8ff', 14], [31, '#e08a5f', 20], [50, '#7fd08f', 14]].forEach(function (p) { wallRect(1, s + p[0], 80, 13, p[2], hex(p[1])); wallRect(1, s + p[0] + 3, 87, 2, 3, INK); wallRect(1, s + p[0] + 8, 87, 2, 3, INK); wallRect(1, s + p[0] + 6, 80 + p[2], 1, 4, hex(p[1])); });
-    [31, 37, 42].forEach(function (n) { wallRect(1, s + n, 100, 2, 5, GOLD); });
+    var s = plan.poster, ps = -1;
+    framed(ps, s, 72, 74, 44, hex('#e08a5f'), function (n, j) { return tone(hex('#2a1d1a'), j > 25 ? 1.05 : 1); });
+    [[14, '#8aa8ff', 14], [31, '#e08a5f', 20], [50, '#7fd08f', 14]].forEach(function (p) { wallRect(ps, s + p[0], 80, 13, p[2], hex(p[1])); wallRect(ps, s + p[0] + 3, 87, 2, 3, INK); wallRect(ps, s + p[0] + 8, 87, 2, 3, INK); wallRect(ps, s + p[0] + 6, 80 + p[2], 1, 4, hex(p[1])); });
+    [31, 37, 42].forEach(function (n) { wallRect(ps, s + n, 100, 2, 5, GOLD); });
+    plan.signs.forEach(function (g) { sign(g[0], g[1], g[2], hex(g[3])); });
     floor(R0, time);
     return finish(S);
+  }
+
+  var FONT = { A: '0110 1001 1111 1001 1001', C: '0111 1000 1000 1000 0111', E: '1111 1000 1110 1000 1111', F: '1111 1000 1110 1000 1000', L: '1000 1000 1000 1000 1111', P: '1110 1001 1110 1000 1000', Y: '1001 1001 0111 0001 0110' };
+  function sign(i, z, text, c) { // a neon sign on the right wall
+    var w = text.length * 11 + 7;
+    wallRect(1, i - 1, z - 1, w + 2, 20, INK); wallRect(1, i, z, w, 18, function (n, j) { return n < 2 || j < 2 || n >= w - 2 || j > 15 ? tone(c, 0.7) : hex('#241c2b'); });
+    text.split('').forEach(function (ch, k) { FONT[ch].split(' ').forEach(function (row, y) { row.split('').forEach(function (b, x) { if (b === '1') wallRect(1, i + 5 + k * 11 + x * 2, z + 12 - y * 2, 2, 2, tone(c, 1.35)); }); }); });
   }
 
   function floor(R0, time) {
@@ -645,26 +766,40 @@
     var lx = -R * 32, ly = R * 16;
     for (i = 0; i < C * 32; i++) { y = ly + Math.floor((i + 1) / 2); for (k = 0; k < 13; k++) dot(lx + i, y + k - 1, k === 12 ? INK : tone(hex('#9aa09a'), k < 3 ? 1.25 : i % 32 === 0 ? 0.6 : 0.88)); }
     for (i = 0; i < R * 32; i++) { x = lx + C * 32 + i; y = ly + C * 16 - Math.floor((i + 1) / 2); for (k = 0; k < 13; k++) dot(x, y + k - 1, k === 12 ? INK : tone(hex('#9aa09a'), k < 3 ? 1 : i % 32 === 0 ? 0.45 : 0.62)); }
-    var solidThings = R0.things.map(function (t) { return t.kind === 'desk' ? [t.c, t.r, 0.8, 0.5] : t.kind === 'boss' ? [t.c, t.r, 0.95, 0.5] : t.kind === 'lamp' ? [t.c, t.r, 0.3, 0.3] : [t.c, t.r, 0.55, 0.52]; });
-    var beam = time === 'night' ? 0 : time === 'dusk' ? 0.2 : 0.16, warm = hex(time === 'dusk' ? '#ffb070' : '#fff6cf'), g = hex('#87945c'), cream = hex('#e6dcc3'), dark = hex('#4f4a3f');
+    var SIZE = { desk: [0.8, 0.5], boss: [0.95, 0.5], lamp: [0.3, 0.3], cafe: [0.42, 0.42], stool: [0.25, 0.25], planter: [0.36, 0.55], side: [0.35, 0.35], pong: [0.55, 0.95], glass: 0, divider: 0, podrug: 0, bed: 0 };
+    var solidThings = R0.things.filter(function (t) { return SIZE[t.kind] !== 0; }).map(function (t) { return [t.c, t.r].concat(SIZE[t.kind] || [0.55, 0.52]); });
+    var beam = time === 'night' ? 0 : time === 'dusk' ? 0.2 : 0.16, warm = hex(time === 'dusk' ? '#ffb070' : '#fff6cf'), g = hex('#87945c'), cream = hex('#e6dcc3'), lamps = R0.things.filter(function (t) { return t.kind === 'lamp'; });
     for (y = 0; y < (C + R) * 16; y++) for (x = -R * 32; x < C * 32; x++) {
       var c = (y + 0.5 + (x + 0.5) / 2) / 32, r = (y + 0.5 - (x + 0.5) / 2) / 32;
       if (c < 0 || r < 0 || c >= C || r >= R) continue;
       var fc = c % 1, fr = r % 1, u = Math.floor(c * 32), v = Math.floor(r * 32), col;
-      var m = Math.sin(c * 2.6 + Math.sin(r * 3.1) * 1.4) + Math.sin(r * 4.7 + c * 1.3 + Math.sin(c * 5) * 0.8);
-      col = tone(stone, 0.97 + 0.022 * m + 0.05 * rnd(Math.floor(c), Math.floor(r) + 40));
-      if (fc < 0.04 || fr < 0.04) col = tone(stone, 0.8); else if (fc < 0.075 || fr < 0.075) col = tone(stone, 1.35);
-      // lounge rug: green with a woven border; the manager's rug: cream with bands
-      var e = Math.min(c - (C - 4.4), C - 0.1 - c, r - 3.3, 8.1 - r);
-      if (e >= 0) col = e < 0.035 ? tone(g, 0.45) : e > 0.2 && e < 0.27 ? cream : e > 0.32 && e < 0.36 ? tone(g, 0.6) : tone(g, ((u + v) % 4 < 2 ? 1 : 0.93) + 0.05 * rnd(u, v));
-      var b0 = R0.boss.c, q = Math.min(c - (b0 - 1.1), b0 + 2.1 - c, r - 0.75, 3.05 - r);
-      if (q >= 0) { var band = Math.floor((r - 0.75) * 8) % 6; col = q < 0.035 ? dark : q < 0.14 ? tone(g, 0.95) : band === 1 ? tone(hex('#c96f43'), 0.95) : band === 4 ? ((u >> 2) % 2 ? dark : cream) : tone(cream, 0.94 + 0.06 * ((u + v) % 2)); }
+      var type = 'stone', z0 = null;
+      for (i = 0; i < R0.zones.length; i++) { var q = R0.zones[i]; if (c >= q[0] && r >= q[1] && c < q[2] && r < q[3]) { type = q[4]; z0 = q; break; } }
+      if (type === 'stone') {
+        var m = Math.sin(c * 2.6 + Math.sin(r * 3.1) * 1.4) + Math.sin(r * 4.7 + c * 1.3 + Math.sin(c * 5) * 0.8);
+        col = tone(stone, 0.97 + 0.022 * m + 0.05 * rnd(Math.floor(c), Math.floor(r) + 40));
+        if (fc < 0.04 || fr < 0.04) col = tone(stone, 0.8); else if (fc < 0.075 || fr < 0.075) col = tone(stone, 1.35);
+      } else if (type === 'wood' || type === 'dark') { // boards along c
+        var row = v >> 3, off = u + Math.floor(rnd(row, 7) * 90), board = Math.floor(off / 90), base = hex(type === 'wood' ? '#c4915c' : '#7d5034');
+        col = v % 8 === 0 || off % 90 === 0 ? tone(base, 0.66) : tone(base, 0.88 + 0.16 * rnd(board, row) + (rnd(u >> 3, v) > 0.8 ? -0.07 : 0.02));
+      } else if (type === 'check') {
+        col = (Math.floor(c * 2) + Math.floor(r * 2)) % 2 ? hex('#f1e7d2') : hex('#c9694a');
+        if (c * 2 % 1 < 0.06 || r * 2 % 1 < 0.06) col = tone(col, 0.82); else if (c * 2 % 1 < 0.12 || r * 2 % 1 < 0.12) col = tone(col, 1.25);
+      } else if (type === 'arcade') {
+        col = tone(hex('#332c52'), 0.95 + 0.1 * rnd(u >> 1, v >> 1)); var st = rnd(u >> 3, v >> 3); if (st > 0.84 && u % 8 < 3 && v % 8 < 3) col = hex(['#ff7a9a', '#6fe0d0', '#ffd34d'][Math.floor(st * 100) % 3]);
+      } else { // rug with a border
+        var ed = Math.min(c - z0[0], r - z0[1], z0[2] - c, z0[3] - r), rc = type === 'red' ? hex('#a5493c') : g;
+        col = ed < 0.035 ? tone(rc, 0.45) : ed > 0.2 && ed < 0.27 ? cream : ed > 0.32 && ed < 0.36 ? tone(rc, 0.6) : tone(rc, ((u + v) % 4 < 2 ? 1 : 0.93) + 0.05 * rnd(u, v));
+      }
       var mat = Math.min(c - 0.08, 0.92 - c, r - (R - 2) - 0.05, R - 1.05 - r);
       if (mat >= 0) col = mat < 0.06 ? hex('#4a3626') : tone(hex('#a87d4a'), 0.85 + 0.25 * rnd(u, v));
-      if (beam) { var s = c + r * 0.28 - b0 + 1, pane3 = s % 1; if (s > 0.05 && s < 2.95 && r < 5.6 && pane3 > 0.06) col = mix(col, warm, beam * (1.25 - r / 6)); }
+      if (beam) for (i = 0; i < R0.decor.windows.length; i++) { // sunlight through the windows of the right wall
+        var win = R0.decor.windows[i]; if (win[0] < 0) continue;
+        var sun = (c + r * 0.28 - win[1] / 32) * 96 / win[2]; if (sun > 0.05 && sun < 2.95 && r < 5 && sun % 1 > 0.06) col = mix(col, warm, beam * (1.2 - r / 5));
+      }
       if (c < 0.3 || r < 0.3) col = tone(col, 0.86 + 0.45 * Math.min(c, r));
       for (i = 0; i < solidThings.length; i++) { var t = solidThings[i], dc = Math.abs(c - t[0] - 0.5 - 0.08), dr = Math.abs(r - t[1] - 0.5 - 0.06); if (dc < t[2] && dr < t[3]) { col = tone(col, 0.72); break; } }
-      if (time !== 'day') { var lx2 = c - (C - 1.2), ly2 = r - 5.2, d2 = lx2 * lx2 + ly2 * ly2; if (d2 < 3.2) col = mix(col, hex('#ffd98a'), 0.3 * (1 - d2 / 3.2)); }
+      if (time !== 'day') for (i = 0; i < lamps.length; i++) { var lx2 = c - lamps[i].c - 0.3, ly2 = r - lamps[i].r - 0.9, d2 = lx2 * lx2 + ly2 * ly2; if (d2 < 3.6) col = mix(col, hex('#ffd98a'), 0.32 * (1 - d2 / 3.6)); }
       dot(x, y, col);
     }
   }
@@ -674,10 +809,11 @@
   window.crewtopArt = {
     HW: 32, HH: HH, WALL: WALL, CAP: CAP,
     room: room,
-    thing: function (kind, n, frame, color) {
-      var f = FRAMES[kind] ? frame % FRAMES[kind] : 0;
-      return picture([kind, n, f, color || ''].join(), 150, 190, 75, 145, function () { DRAW[kind]({ n: n || 0, f: f, color: color, boss: n === 'boss' }); });
+    thing: function (kind, n, frame, color, flip) {
+      var f = FRAMES[kind] ? frame % FRAMES[kind] : 0, wide = kind === 'podrug';
+      return picture([kind, n, f, color || '', flip ? 1 : 0].join(), wide ? 200 : 150, wide ? 110 : 190, wide ? 100 : 75, wide ? 55 : 145, function () { DRAW[kind]({ n: n || 0, f: f, color: color, boss: n === 'boss' }); }, { flip: flip, line: kind !== 'glass' && !wide });
     },
+    ball: function () { return picture('ball', 12, 12, 6, 6, function () { ball(0, 0, 2, 2, WHITE); }); },
     avatar: function (look, color, boss, pose) {
       return picture('a' + JSON.stringify([look, color, boss, pose]), 104, 146, 52, 122, function () { avatar(look, color, boss, pose); }, { flip: pose.flip, shadow: pose.sit ? null : [0, 0, 15, 6] });
     },
@@ -723,10 +859,10 @@
     },
     // live parts of the walls; the floor point of these pictures is the back corner of the room
     notes: function (list) { // [column, colour]
-      return picture('notes' + JSON.stringify(list), 190, 130, 186, 60, function () {
+      return picture('notes' + JSON.stringify(list), 110, 150, 106, 95, function () {
         var count = [0, 0, 0];
         list.forEach(function (n) {
-          var k = count[n[0]]++, i = 84 + n[0] * 30 + k % 2 * 11, z = 84 - Math.floor(k / 2) * 11;
+          var k = count[n[0]]++, i = 8 + n[0] * 30 + k % 2 * 11, z = 84 - Math.floor(k / 2) * 11;
           if (k > 5) return;
           wallRect(-1, i, z, 9, 9, tone(hex(n[1]), 0.6)); wallRect(-1, i, z + 1, 8, 8, hex(n[1])); wallRect(-1, i + 1, z + 5, 5, 1, tone(hex(n[1]), 0.6)); wallRect(-1, i + 1, z + 3, 4, 1, tone(hex(n[1]), 0.6));
         });
