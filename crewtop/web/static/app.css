@@ -80,6 +80,31 @@ kbd { font: 12px/1.5 var(--font-mono); padding: 1px 6px; border: 1px solid var(-
 .shell-stats .working-chip, .working-chip strong { color: var(--st-working-fg); }
 .working-chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .mobile-tabs, #scene-panel { display: none; }
+#scene-toggle[aria-pressed="true"] { color: var(--accent-text); border-color: var(--accent); background: var(--accent-soft); }
+#scene-panel {
+  min-width: 0; min-height: 0; overflow: auto; color: #f3e9e1; padding: 12px;
+  background: radial-gradient(ellipse at 50% 18%, #40291f, transparent 60%), #181312;
+  border-left: 1px solid #49342b;
+}
+.scene-map { position: relative; width: 100%; max-width: 520px; aspect-ratio: 1; margin: auto; }
+.scene-map :is(canvas, svg) { display: block; position: absolute; inset: 0; width: 100%; height: 100%; }
+.scene-directory { min-width: 0; flex: 1; padding: 0 10px; }
+.scene-directory h2 { font-size: 16px; margin: 10px 0; }
+.scene-directory ul { padding: 0; margin: 0; list-style: none; }
+.scene-directory li { display: flex; align-items: center; gap: 8px; border-top: 1px solid #49342b; padding: 10px 0; font-size: 13px; }
+.scene-directory strong { flex: 1; overflow-wrap: anywhere; }
+.scene-directory li::after { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--signal); }
+@media (min-width: 768px) {
+  .scene-open #scene-panel { display: block; flex: 0 0 clamp(320px, 28vw, 480px); }
+}
+@media (min-width: 768px) and (max-width: 1199px) {
+  .scene-open .workspace { display: grid; grid-template-columns: auto minmax(0,1fr); grid-template-rows: min(34vh, 300px) 1fr; }
+  .scene-open .sidebar { grid-row: 1 / 3; }
+  .scene-open .main-panel { grid-area: 2 / 2; }
+  .scene-open #scene-panel { display: flex; grid-area: 1 / 2; }
+  .scene-map { width: min(50%, 31vh); flex: none; }
+}
+@media (max-width: 767px) { #scene-toggle { display: none; } }
 .workspace { flex: 1; min-height: 0; display: flex; position: relative; }
 .dashboard-notice { flex-shrink: 0; display: flex; align-items: center; justify-content: center; gap: 16px; padding: 8px 16px; background: var(--accent-soft); color: var(--accent-text); font-size: 13px; }
 .dashboard-notice[data-tone="error"] { background: var(--danger-soft); color: var(--danger-text); }

@@ -951,6 +951,7 @@
   }
 
   function renderManager() {
+    if (sceneActive) syncScene();
     if (!state.manager.available) {
       dom.managerSection.hidden = true;
       updateActionBar();
@@ -1021,6 +1022,11 @@
 
   function renderBars() {
     var list = Array.from(state.agents.values()).filter(function (a) { return normalizeStatus(a.status) !== 'stopped'; });
+    var signature = JSON.stringify([state.agentsLoaded, list.map(function (a) {
+      return [a.name, a.status, totalTokens(a.tokens)];
+    })]);
+    if (dom.htopBars.signature === signature) return;
+    dom.htopBars.signature = signature;
     var max = list.reduce(function (m, a) { return Math.max(m, totalTokens(a.tokens)); }, 0);
     dom.htopBars.textContent = '';
     if (!list.length) {
@@ -1222,7 +1228,22 @@
     return { row: row, detail: detail, btn: btn, dot: dot, unreadEl: unreadEl, providerEl: providerEl, stateEl: stateEl, taskEl: taskEl, usageEl: usageEl, meter: meter, meterFill: meterFill, sig: '' };
   }
 
+  // Apply socket state immediately, but share one paint across a burst of events.
+  var sidebarFrame = 0;
+  var headerDirty = false;
+  function scheduleSidebar(updateHeader) {
+    headerDirty = headerDirty || updateHeader;
+    if (sidebarFrame) return;
+    sidebarFrame = window.requestAnimationFrame(function () {
+      sidebarFrame = 0;
+      renderSidebar();
+      if (headerDirty) renderActiveHeader();
+      headerDirty = false;
+    });
+  }
+
   function renderSidebar() {
+    if (sceneActive) syncScene();
     if (state.view === 'usage') renderBars();
     var agents = Array.from(state.agents.values());
     var changes = [];
@@ -1307,6 +1328,7 @@
       }
       if (entry.sig !== sig) {
         entry.sig = sig;
+        entry.row.dataset.status = status;
         entry.btn.classList.toggle('is-selected', isSelected);
         entry.btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
         entry.btn.setAttribute('aria-label', name + ', ' + statusLabel(status) + ', provider ' + (agent.backend || 'unknown') + ', ' + formatCompactNumber(tok) + ' tokens' + (unread ? ', ' + unread + ' unread messages' : ''));
@@ -1327,7 +1349,6 @@
         entry.usageEl.textContent = formatCompactNumber(tok) + ' tokens · ' + (costStr === '-' ? '-' : costStr + ' estimated');
         entry.meterFill.style.width = pct + '%';
       }
-      entry.row.dataset.status = status;
       renderDetail(entry.detail, agent);
       if (entry.row.previousElementSibling !== expectedAfter) {
         expectedAfter.insertAdjacentElement('afterend', entry.row);
@@ -2326,6 +2347,10 @@
     var index = list.length - 1;
     while (index >= 0 && messageKey(list[index]) !== key) index--;
     var fresh = index < 0;
+    // Only live task events count. History and repeated socket IDs never dispatch.
+    if (sceneActive && fresh && name !== MANAGER_KEY && msg.role === 'user') {
+      sceneController?.dispatch(name);
+    }
     if (fresh) list.push(msg);
     else list[index] = msg;
 
@@ -2333,7 +2358,7 @@
       if (fresh) {
         state.unread.set(name, (state.unread.get(name) || 0) + 1);
         if (name === MANAGER_KEY) renderManager();
-        else renderSidebar();
+        else scheduleSidebar(false);
       }
       return;
     }
@@ -2730,6 +2755,7 @@
 
     try {
       await loadFeed(name);
+      markPanelReady();
     } catch (err) {
       if (!(err instanceof AuthError)) {
         if (state.selected === name && !(state.feeds.get(name) || []).length) showFeedState('Could not load messages. ' + err.message, false, name);
@@ -2782,6 +2808,25 @@
     refreshDecisions();
   }
 
+  // Wait for a paint after both the selected feed and socket are usable.
+  var readyPending = false;
+  function panelUsable() {
+    return state.agentsLoaded && state.selected && state.feeds.has(state.selected) &&
+      dom.chatFeed.getAttribute('aria-busy') === 'false' && !dom.composerInput.disabled &&
+      state.ws?.readyState === WebSocket.OPEN && !state.disconnected && !state.unauthorized;
+  }
+
+  function markPanelReady() {
+    if (readyPending || !panelUsable()) return;
+    readyPending = true;
+    window.requestAnimationFrame(function () {
+      window.requestAnimationFrame(function () {
+        if (panelUsable()) performance.mark('panel-ready');
+        else readyPending = false;
+      });
+    });
+  }
+
   function connectWebSocket() {
     if (state.unauthorized) return;
     if (state.ws && (state.ws.readyState === WebSocket.OPEN || state.ws.readyState === WebSocket.CONNECTING)) {
@@ -2823,6 +2868,7 @@
       state.wsHasConnectedOnce = true;
       state.wsAttempt = 0;
       setWsPill('open', 'Live');
+      markPanelReady();
     });
 
     ws.addEventListener('message', function (ev) {
@@ -2861,6 +2907,7 @@
     setWsPill('connecting', 'Reconnecting');
     setDisconnected(true);
     retrySocket.disabled = false;
+    if (document.hidden) return;
     var deadline = Date.now() + delay;
     function tick() {
       offlineText.textContent = 'Disconnected. Retrying in ' + Math.max(1, Math.ceil((deadline - Date.now()) / 1000)) + 's.';
@@ -2870,7 +2917,7 @@
     countdown = window.setInterval(tick, 1000);
     state.wsReconnectTimer = window.setTimeout(function () {
       state.wsReconnectTimer = null;
-      connectWebSocket();
+      if (!document.hidden) connectWebSocket();
     }, delay);
   }
 
@@ -2913,12 +2960,10 @@
       state.agents.set(name, updated);
       if (!state.selected) {
         selectAgent(name, true);
+        return;
       }
-      renderSidebar();
-      if (state.selected === name) {
-        if (updated.status !== 'working') finishTail(name);
-        renderActiveHeader();
-      }
+      if (state.selected === name && updated.status !== 'working') finishTail(name);
+      scheduleSidebar(state.selected === name);
       return;
     }
 
@@ -4264,6 +4309,7 @@
     }
   }
 
+  var deferredFeedRefresh = null;
   async function handleSendMessage(e) {
     e.preventDefault();
     if (!state.selected || dom.composerSendBtn.disabled || state.sending.has(state.selected)) return;
@@ -4320,7 +4366,8 @@
         window.setTimeout(function () {
           var current = state.feeds.get(target) || [];
           if (current.length === beforeLen && state.selected === target && !state.unauthorized) {
-            loadFeed(target).catch(function () {});
+            if (document.hidden) deferredFeedRefresh = target;
+            else loadFeed(target).catch(function () {});
           }
         }, 900);
       }
@@ -4401,12 +4448,98 @@
   var shell = document.getElementById('app-shell');
   var mobileLayout = window.matchMedia('(max-width: 767px)');
   var tabs = Array.from(document.querySelectorAll('.mobile-tabs [role="tab"]'));
+  var sceneToggle = document.getElementById('scene-toggle');
+  var scenePanel = document.getElementById('scene-panel');
+  var sceneMap = scenePanel.querySelector('.scene-map');
+  var sceneError = scenePanel.querySelector('.scene-error');
+  var sceneController, sceneSignature, sceneActive = false, sceneVersion = 0;
+  var desktopScene = false;
+  try { desktopScene = localStorage.getItem('crewtop-scene') === 'on'; } catch (_) {}
+
+  // Keep an independent map available even if the scene module cannot load.
+  function emergencyMap(nodes) {
+    var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '-150 -150 300 300');
+    nodes.forEach(function (node, i) {
+      var angle = (i - 1) * 2 * Math.PI / (nodes.length - 1 || 1);
+      var x = i ? 110 * Math.sin(angle) : 0;
+      var y = i ? -110 * Math.cos(angle) : 0;
+      var link = document.createElementNS(svg.namespaceURI, 'line');
+      link.setAttribute('x2', x);
+      link.setAttribute('y2', y);
+      link.setAttribute('stroke', '#bc865a');
+      svg.prepend(link);
+      var circle = document.createElementNS(svg.namespaceURI, 'circle');
+      circle.setAttribute('cx', x);
+      circle.setAttribute('cy', y);
+      circle.setAttribute('r', i ? 12 : 24);
+      circle.setAttribute('fill', node.color);
+      circle.setAttribute('stroke', node.signal);
+      circle.setAttribute('stroke-width', 5);
+      svg.append(circle);
+    });
+    sceneMap.replaceChildren(svg);
+  }
+
+  function syncScene() {
+    var agents = [state.manager].concat(Array.from(state.agents.values()));
+    var signature = JSON.stringify(agents.map(function (a) { return [a.name, a.status]; }));
+    if (signature === sceneSignature) return;
+    sceneSignature = signature;
+    var palette = getComputedStyle(scenePanel);
+    var rows = document.createDocumentFragment();
+    var nodes = agents.map(function (agent, i) {
+      var name = i ? agent.name : 'Manager';
+      var status = normalizeStatus(agent.status);
+      var color = palette.getPropertyValue(agentInk(name).slice(4, -1)).trim();
+      var signal = palette.getPropertyValue('--st-' + status + '-dot').trim();
+      var row = document.createElement('li');
+      var title = document.createElement('strong');
+      title.textContent = name;
+      title.style.color = color;
+      row.style.setProperty('--signal', signal);
+      row.append(title, procCell('', statusLabel(status)));
+      rows.append(row);
+      return {name: name, status: status, color: color, signal: signal};
+    });
+    scenePanel.querySelector('ul').replaceChildren(rows);
+    if (sceneController) sceneController.update(nodes);
+    else emergencyMap(nodes);
+  }
+
+  async function toggleScene(open, retry) {
+    if (!retry && sceneActive === open) return;
+    var version = ++sceneVersion;
+    sceneActive = open;
+    sceneController?.close();
+    sceneController = null;
+    sceneSignature = null;
+    sceneError.hidden = true;
+    sceneToggle.setAttribute('aria-pressed', String(open));
+    shell.classList.toggle('scene-open', open);
+    if (!open) {
+      sceneMap.replaceChildren();
+      scenePanel.querySelector('ul').replaceChildren();
+      return;
+    }
+    syncScene();
+    try {
+      var module = await import(retry ? './scene.js?retry=' + version : './scene.js');
+      if (version !== sceneVersion) return;
+      sceneController = module.openScene(sceneMap);
+      sceneSignature = null;
+      syncScene();
+    } catch (_) {
+      if (version === sceneVersion) sceneError.hidden = false;
+    }
+  }
 
   function showTab(name) {
     if (mobileLayout.matches && name !== 'feed' && dom.chatFeed.clientHeight) {
       state.followLatest = !getFeedMeta(state.selected).detached && isNearBottom(dom.chatFeed);
     }
     shell.dataset.tab = name;
+    toggleScene(mobileLayout.matches ? name === 'scene' : desktopScene);
     tabs.forEach(function (tab) {
       var selected = tab.dataset.tab === name;
       tab.setAttribute('aria-selected', String(selected));
@@ -4423,6 +4556,13 @@
   }
 
   function bindShell() {
+    sceneToggle.addEventListener('click', function () {
+      desktopScene = !desktopScene;
+      try { localStorage.setItem('crewtop-scene', desktopScene ? 'on' : 'off'); } catch (_) {}
+      toggleScene(desktopScene);
+    });
+    sceneError.querySelector('button').addEventListener('click', function () { toggleScene(true, true); });
+    if (!mobileLayout.matches && desktopScene) toggleScene(true);
     tabs.forEach(function (tab, index) {
       tab.addEventListener('click', function () {
         if (tab.dataset.tab === 'feed' && state.view !== 'agents') setView('agents');
@@ -4803,9 +4943,25 @@
 
     document.addEventListener('visibilitychange', function () {
       syncBackgroundTimers();
-      if (!document.hidden && !state.unauthorized) {
-        if (state.view === 'usage') tickClock();
-        if (!quota.hidden && quota.providers) renderQuota();
+      if (document.hidden) {
+        window.clearInterval(countdown);
+        window.clearTimeout(state.wsReconnectTimer);
+        state.wsReconnectTimer = null;
+        return;
+      }
+      if (state.unauthorized || state.bootstrapping) return;
+      var target = deferredFeedRefresh;
+      deferredFeedRefresh = null;
+      if (state.disconnected) {
+        connectWebSocket();
+        return;
+      }
+      if (target && target === state.selected) loadFeed(target).catch(function () {});
+      loadQuota();
+      loadStats();
+      if (state.view === 'usage') {
+        tickClock();
+        loadUsage().catch(function () {});
       }
     });
     dom.jumpLatestBtn.addEventListener('click', function () {

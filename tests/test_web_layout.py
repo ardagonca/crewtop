@@ -91,7 +91,7 @@ async function check(browser, width) {
     await el('[role=tab][data-tab=agents]').click();
     await page.keyboard.press('ArrowLeft');
     assert(await el('#scene-panel').isVisible());
-    assert.equal(await el('#scene-panel').innerHTML(), '');
+    assert.equal(await page.evaluate(() => performance.getEntriesByType('resource').some(r => r.name.includes('/vendor/'))), false);
     await page.keyboard.press('ArrowLeft');
     assert.equal(await el('#composer-input').inputValue(), draft);
     assert.equal(await feed.evaluate(e => e.scrollTop), 250);
