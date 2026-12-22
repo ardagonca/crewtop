@@ -41,8 +41,8 @@ from .code import CodeArea, CompletingArea
 from .office import OfficeView
 from .agent import BACKENDS, REPORT_TAG, STORE, Agent
 from .core import Limits, ManagerCore, parse_amount
-from .manager import agy_models, build_prompt, codex_models, parse_block, split_blocks, summarize
-from .manager_policy import DEFAULT_MODEL
+from .manager import MANAGER_MODE, agy_models, build_prompt, codex_models, parse_block, split_blocks, summarize
+from .manager_policy import DEFAULT_MODEL, DEFAULTS
 from .notify import toast
 from .parser import Event
 from .quota import agy_source, codex_source, fetch_agy_quota, from_windows, providers
@@ -100,9 +100,9 @@ EDITOR (middle)
 
 MANAGER (♛, F3 or /manager)   agy by default, restricted tools; it plans, delegates and collects the report.
   - It starts sub-agents itself: gemini (agy), codex, or claude (haiku/sonnet, only if you ask). Picks the cheapest model that will do,
-    reuses idle agents, stops finished ones. No opus for sub-agents, no bypass.
+    reuses idle agents, stops finished ones. At most one opus sub-agent, no bypass.
   - When the sub-agents finish, the manager gets ONE combined report.
-  - /manager-model agy gemini-pro-orchestrator or /manager-model codex <model> changes the next turn.
+  - /manager-model agy gemini-pro-orchestrator /manager-model codex <model> or /manager-model claude opus changes the next turn.
   - Safety: at most 6 sub-agents, at most 12 automatic manager turns without you typing.
   - Manager and sub-agents start with --strict-mcp-config (no MCP tools loaded, turns ~10x cheaper).
 
@@ -399,12 +399,15 @@ class MsgInput(CompletingArea):
             policy = app.manager_policy
             if given == ["codex"]:
                 return [(m, "current" if (policy.backend, policy.model) == ("codex", m) else "Codex") for m in codex_models()]
+            if given == ["claude"]:
+                return [(m, "current" if (policy.backend, policy.model) == ("claude", m) else "Claude") for m in ("opus", "sonnet")]
             if given not in ([], ["agy"]):
                 return []
             names = list(dict.fromkeys([DEFAULT_MODEL, *app.agy_list()]))
             rows = [(n, "current" if (policy.backend, policy.model) == ("agy", n) else
                      "default" if n == DEFAULT_MODEL else "Antigravity") for n in names]
-            return rows if given else rows + [("codex", "current" if policy.backend == "codex" else "Codex as the manager")]
+            return rows if given else rows + [(b, "current" if policy.backend == b else f"{label} as the manager")
+                                              for b, label in (("claude", "Claude"), ("codex", "Codex"))]
         if given:
             return []
         if cmd in ("stop", "resume", "rm"):
@@ -1119,8 +1122,6 @@ class CrewtopApp(ManagerCore, App):
         return next((a for a in self.agents if a.role == "manager"), None)
 
     def adapter(self, a: Agent) -> AgentAdapter:
-        if a.role == "manager" and a.backend not in ("agy", "codex"):
-            raise ValueError("manager backend must be agy or codex")
         if a.id not in self.adapters:
             cb = lambda ev, a=a: self.handle(a, ev)  # noqa: E731
             cls = {"agy": AgyAdapter, "codex": CodexAdapter}.get(a.backend, ClaudeCodeAdapter)
@@ -1313,8 +1314,8 @@ class CrewtopApp(ManagerCore, App):
         if head == "manager-model":
             try:
                 backend, sep, model = arg.partition(" ")
-                if arg.strip() in ("agy", "codex"):  # the backend alone: its default model
-                    backend, sep, model = arg.strip(), " ", DEFAULT_MODEL if arg.strip() == "agy" else ""
+                if arg.strip() in DEFAULTS:  # the backend alone: its default model
+                    backend, sep, model = arg.strip(), " ", DEFAULTS[arg.strip()]
                 self.manager_policy.update({"backend": backend, "model": model} if sep else {"model": arg})
                 self.say(f"Manager model: {arg} (from the next turn)")
             except (ValueError, OSError) as e:
@@ -1952,8 +1953,7 @@ class CrewtopApp(ManagerCore, App):
             t.append(what + "\n")
         if not self.demo:
             have = {name for name in ("claude", "agy", "codex") if shutil.which(name)}
-            missing = ("No agent CLI is installed." if not have else
-                       "The manager needs Antigravity or Codex." if not have & {"agy", "codex"} else "")
+            missing = "" if have else "No agent CLI is installed."
             if missing:
                 t.append(f"\n  ! {missing}\n    Quit and run 'crewtop setup'.", style=YELLOW)
         if self.agents:
@@ -2229,7 +2229,7 @@ class CrewtopApp(ManagerCore, App):
         models = [] if self.demo else await asyncio.to_thread(agy_models)
         cwd = str(self.root)
         self.manager_policy.prefer(models)
-        m = Agent(name="manager", cwd=cwd, backend=self.manager_policy.backend, model=self.manager_policy.model, role="manager", status="idle", permission_mode="plan" if self.manager_policy.backend == "agy" else "read-only",
+        m = Agent(name="manager", cwd=cwd, backend=self.manager_policy.backend, model=self.manager_policy.model, role="manager", status="idle", permission_mode=MANAGER_MODE[self.manager_policy.backend],
                   system_prompt=build_prompt(models, cwd, [] if self.demo else codex_models()))
         self.agents.insert(0, m)
         self.save(m)

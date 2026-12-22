@@ -49,10 +49,10 @@ async def setup(tmp_path, **kwargs):
 
 def test_settings_persist_validate_and_defaults(tmp_path):
     p = ManagerPolicy(None, tmp_path)
-    assert p.view() == {"backend": "agy", "backends": ["agy", "codex"], "model": "gemini-pro-orchestrator", "models": ["gemini-pro-orchestrator"], "auto_compact_pct": 40}
+    assert p.view() == {"backend": "agy", "backends": ["claude", "agy", "codex"], "model": "gemini-pro-orchestrator", "models": ["gemini-pro-orchestrator"], "auto_compact_pct": 40}
     p.update({"model": "gemini-fast", "auto_compact_pct": 0})
     assert ManagerPolicy(None, tmp_path).view() == p.view()
-    for bad in ({"backend": "claude"}, {"model": "opus"}, {"auto_compact_pct": -1}, {"auto_compact_pct": 101}, {"auto_compact_pct": True}, {"auto_compact_pct": "40"}):
+    for bad in ({"backend": "claude", "model": "gpt-x"}, {"model": "opus"}, {"auto_compact_pct": -1}, {"auto_compact_pct": 101}, {"auto_compact_pct": True}, {"auto_compact_pct": "40"}):
         with pytest.raises(ValueError):
             p.update(bad)
     assert p.model == "gemini-fast" and p.auto_compact_pct == 0

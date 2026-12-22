@@ -47,8 +47,8 @@ def test_spawn_policy(tmp_path):
 
 def test_manager_command_is_lean_and_toolless():
     m = Agent(name="manager", model="opus", role="manager", system_prompt="SYS")
-    with pytest.raises(ValueError, match="Claude"):
-        ClaudeCodeAdapter(m, print).command(None)
+    c = ClaudeCodeAdapter(m, print).command(None)
+    assert c[c.index("--tools") + 1] == "" and c[c.index("--permission-mode") + 1] == "dontAsk"
     m.backend = "agy"
     cmd = AgyAdapter(m, print).command(None)
     assert "write_file(*)" in json.loads(cmd[cmd.index("--settings") + 1])["permissions"]["deny"]

@@ -12,7 +12,7 @@ crewtop is a terminal app for working with several coding agents at once. You ty
 
 ## Features
 
-- **Manager and workers:** an Antigravity or Codex manager plans, starts workers and collects one combined report
+- **Manager and workers:** a Claude, Antigravity or Codex manager plans, starts workers and collects one combined report
 - **One command box:** talk to a single agent, several agents, or all of them
 - **Live view:** replies, tool calls, status, context usage and tokens for every agent
 - **Built-in editor:** VS Code style explorer and tabs, syntax highlighting, quick open, git status and agent diffs
@@ -26,7 +26,7 @@ crewtop is a terminal app for working with several coding agents at once. You ty
 
 - Python 3.11 or newer
 - At least one agent CLI: Claude Code (`claude`), Antigravity (`agy`) or Codex (`codex`)
-- The manager needs Antigravity or Codex
+- The manager runs on any of the three; choose with `/manager-model`
 
 ## Installation
 

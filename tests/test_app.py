@@ -294,7 +294,8 @@ async def test_menu_offers_what_can_follow_a_command(tmp_path, monkeypatch):
         box = app.query_one("#msg")
         rows = lambda text: [w for w, _ in box.options(text)]
         app._agy_models = ["gemini-a", "gemini-b"]
-        assert rows("/manager-model ")[-3:] == ["gemini-a", "gemini-b", "codex"]
+        assert rows("/manager-model ")[-4:] == ["gemini-a", "gemini-b", "claude", "codex"]
+        assert rows("/manager-model claude ") == ["opus", "sonnet"]
         assert rows("/manager-model gemini-b") == ["gemini-b"]
         assert rows("/manager-model codex ") == ["gpt-test"]
         assert rows("/eco ") == ["on", "off"] and rows("/worktree of") == ["off"]

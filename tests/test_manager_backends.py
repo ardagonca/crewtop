@@ -13,13 +13,17 @@ from test_web import cl, H, login
 def test_default_and_legacy_settings_migrate(tmp_path):
     p = ManagerPolicy(None, tmp_path)
     assert (p.backend, p.model) == ('agy', 'gemini-pro-orchestrator')
-    for saved in ({'model': 'opus'}, {'backend': 'claude', 'model': 'sonnet', 'auto_compact_pct': 55}):
+    for saved in ({'model': 'opus'}, {'auto_compact_pct': 55}):
         (tmp_path / 'manager-settings.json').write_text(json.dumps(saved))
         p = ManagerPolicy(None, tmp_path)
         assert (p.backend, p.model) == ('agy', DEFAULT_MODEL)
         assert json.loads((tmp_path / 'manager-settings.json').read_text())['backend'] == 'agy'
     p.update({'backend': 'codex', 'model': 'gpt-test'})
     assert ManagerPolicy(None, tmp_path).backend == 'codex'
+    p.update({'backend': 'claude'})
+    assert (p.backend, p.model) == ('claude', 'opus') and ManagerPolicy(None, tmp_path).backend == 'claude'
+    with pytest.raises(ValueError, match='Claude'):
+        p.update({'backend': 'claude', 'model': 'gemini-4-neon-high'})
     for model in ('claude-opus-4-7', 'Claude-Sonnet', 'haiku'):
         with pytest.raises(ValueError, match='Claude'):
             p.update({'backend': 'agy', 'model': model})
@@ -66,5 +70,5 @@ async def test_settings_api_backend_model_roundtrip(cl):
     r = await c.post('/api/manager/settings', headers=H(c), json={'backend': 'codex', 'model': 'gpt-test'})
     assert r.status == 200 and (await r.json())['backend'] == 'codex'
     d = await (await c.get('/api/manager/settings', headers=H(c))).json()
-    assert d['model'] == 'gpt-test' and d['backends'] == ['agy', 'codex']
-    assert (await c.post('/api/manager/settings', headers=H(c), json={'backend': 'claude'})).status == 400
+    assert d['model'] == 'gpt-test' and d['backends'] == ['claude', 'agy', 'codex']
+    assert (await c.post('/api/manager/settings', headers=H(c), json={'backend': 'claude', 'model': 'gpt-test'})).status == 400

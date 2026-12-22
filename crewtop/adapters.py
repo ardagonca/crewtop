@@ -67,16 +67,15 @@ class ClaudeCodeAdapter(AgentAdapter):
         return {"type": "user", "message": {"role": "user", "content": text}}
 
     def command(self, resume: str | None) -> list[str]:
-        if self.agent.role == "manager":
-            raise ValueError("Claude cannot be used as the manager backend")
         exe = shutil.which("claude") or "claude"
         cmd = [exe, "-p", "--input-format", "stream-json", "--output-format", "stream-json",
-               "--verbose", "--include-partial-messages", "--permission-mode", self.agent.permission_mode]
+               "--verbose", "--include-partial-messages", "--permission-mode",
+               "dontAsk" if self.agent.role == "manager" else self.agent.permission_mode]
         if self.agent.model:
             cmd += ["--model", self.agent.model]
         cmd += ["--add-dir", str(uploads.UPLOADS.resolve())]
         if self.agent.role == "manager":
-            cmd += ["--tools", ""]  # the manager plans only; "" must be followed by another flag (variadic option)
+            cmd += ["--tools", "", "--disable-slash-commands"]  # the manager plans only; "" must be followed by another flag
         if self.agent.role == "manager" or self.agent.parent:
             cmd.append("--strict-mcp-config")  # skip the user's MCP servers: ~10x cheaper turns
         if self.agent.system_prompt:

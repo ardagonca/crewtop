@@ -1,4 +1,4 @@
-"""Manager agent: an agy or codex planner that starts and commands worker agents.
+"""Manager agent: a claude, agy or codex planner that starts and commands worker agents.
 
 Protocol: the manager writes ```crewtop fenced JSON``` (a list of actions) in its reply; crewtop executes them
 and, once the workers are done, sends the manager ONE combined report (so the expensive model is woken once,
@@ -19,6 +19,7 @@ from .agent import REPORT_TAG, Agent
 
 MAX_WORKERS = 6
 MAX_AUTO_TURNS = 12  # manager turns triggered by reports before it must wait for the user again
+MANAGER_MODE = {"claude": "dontAsk", "agy": "plan", "codex": "read-only"}  # a manager only plans
 MAX_OPUS = 1  # Opus is for hard problems only: never more than one such worker alive
 WORKER_MODES = {"claude": ("acceptEdits", "auto", "plan", "dontAsk", "manual"), "agy": ("auto", "accept-edits", "plan"),
                "codex": ("workspace-write", "read-only")}  # never a mode without a sandbox

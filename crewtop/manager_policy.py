@@ -5,10 +5,13 @@ import asyncio
 import json
 from pathlib import Path
 
-from .manager import turn_text
+from .manager import MANAGER_MODE, turn_text
 
 DEFAULT_BACKEND, DEFAULT_MODEL = "agy", "gemini-pro-orchestrator"
 MODELS = (DEFAULT_MODEL,)
+BACKENDS = ("claude", "agy", "codex")
+DEFAULTS = {"claude": "opus", "agy": DEFAULT_MODEL, "codex": ""}
+CLAUDE_MODELS = ("opus", "sonnet", "haiku")
 PREFERRED_MODEL = "gemini-4-neon-high"  # used when the account has it and the user never chose a model
 SUMMARY = """Write a short handoff for a fresh manager session, at most 600 words.
 Include goals, decisions, open tasks, live agents (names, backend, cwd, status),
@@ -27,7 +30,7 @@ class ManagerPolicy:
         self.reports = {}
         try:
             data = json.loads((store / "manager-settings.json").read_text(encoding="utf-8"))
-            if isinstance(data, dict) and ("backend" not in data or data.get("backend") == "claude"):
+            if isinstance(data, dict) and "backend" not in data:  # written before there was a choice
                 self.update({"backend": DEFAULT_BACKEND, "model": DEFAULT_MODEL,
                              "auto_compact_pct": data.get("auto_compact_pct", 40)})
             else:
@@ -41,20 +44,22 @@ class ManagerPolicy:
             self.model = PREFERRED_MODEL
 
     def view(self):
-        return {"backend": self.backend, "backends": ["agy", "codex"], "model": self.model,
-                "models": list(dict.fromkeys([self.model, *MODELS] if self.backend == "agy" else [self.model])),
+        return {"backend": self.backend, "backends": list(BACKENDS), "model": self.model,
+                "models": list(dict.fromkeys([self.model, *{"agy": MODELS, "claude": CLAUDE_MODELS}.get(self.backend, ())])),
                 "auto_compact_pct": self.auto_compact_pct}
 
     def validate(self, data):
         if not isinstance(data, dict):
             raise ValueError("settings must be an object")
         backend = data.get("backend", self.backend)
-        model = data.get("model", self.model if backend == self.backend else (DEFAULT_MODEL if backend == "agy" else ""))
+        model = data.get("model", self.model if backend == self.backend else DEFAULTS.get(backend, ""))
         pct = data.get("auto_compact_pct", self.auto_compact_pct)
-        if backend not in ("agy", "codex"):
-            raise ValueError("manager backend must be agy or codex; Claude is not supported")
-        if not isinstance(model, str) or len(model) > 256 or any(name in model.casefold() for name in ("claude", "opus", "sonnet", "haiku")) or (backend == "agy" and not model.strip()):
-            raise ValueError("choose a model for the manager's backend, not a Claude model")
+        if backend not in BACKENDS:
+            raise ValueError("manager backend must be claude, agy or codex")
+        claude_named = isinstance(model, str) and any(name in model.casefold() for name in ("claude", *CLAUDE_MODELS))
+        if not isinstance(model, str) or len(model) > 256 or (backend != "codex" and not model.strip()) \
+                or claude_named != (backend == "claude"):
+            raise ValueError("choose a model for the manager's backend (Claude models only with the claude backend)")
         if type(pct) is not int or not 0 <= pct <= 100:
             raise ValueError("auto_compact_pct must be an integer from 0 to 100")
         self.backend, self.model, self.auto_compact_pct = backend, model.strip(), pct
@@ -88,7 +93,7 @@ class ManagerPolicy:
                 a.manager_handoff = "Previous manager context:\n" + "\n".join(
                     m.get("text", "") for m in a.messages[-20:] if m["role"] in ("user", "assistant"))[-12000:]
             a.backend, a.model, a.session_id, a.ctx_tokens = self.backend, self.model, None, 0
-        a.permission_mode = "plan" if self.backend == "agy" else "read-only"
+        a.permission_mode = MANAGER_MODE[self.backend]
 
     def notice(self, a, text):
         m = a.add_message(role="info", text=text)

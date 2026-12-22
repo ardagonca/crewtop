@@ -126,8 +126,8 @@ async def test_native_and_path_delivery(monkeypatch):
     assert [c["type"] for c in content] == ["text", "image", "document"]
     assert base64.b64decode(content[1]["source"]["data"]) == b"image"
     assert files[0]["path"] in content[0]["text"].replace("\\\\", "\\")
-    with pytest.raises(ValueError, match="Claude"):
-        claude.command(None)
+    command = claude.command(None)
+    assert command[command.index("--tools") + 1] == ""  # a Claude manager gets no tools
     agy = AgyAdapter(agent, lambda e: None)
     agy.send = AsyncMock()
     await agy.send_attachments("read", files + [pdf])

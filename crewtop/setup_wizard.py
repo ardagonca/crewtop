@@ -255,8 +255,6 @@ class SetupApp(App[str]):
         found = {tool.key for tool, exe, _ in rows if exe}
         if not found:
             ask, style = "No agent is installed yet. Which one do you want to set up?", WARN
-        elif not found & {"agy", "codex"}:
-            ask, style = "The manager also needs Antigravity or Codex. What next?", WARN
         else:
             ask, style = "Everything is ready. What do you want to do?", "bold"
         self.query_one("#ask", Static).update(Text(ask, style=style))
