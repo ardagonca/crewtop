@@ -255,7 +255,7 @@
   }
 
   function statusLabel(status) {
-    return { working: 'Working', idle: 'Ready', waiting: 'Waiting for you', error: 'Needs attention', stopped: 'Stopped' }[normalizeStatus(status)];
+    return { working: 'Working', idle: 'Idle', waiting: 'Needs you', error: 'Error', stopped: 'Stopped' }[normalizeStatus(status)];
   }
 
   function normalizeRole(role) {
@@ -349,6 +349,7 @@
   var state = {
     meta: { backends: {}, modes: {} },
     agents: new Map(),
+    disconnected: false,
     selected: null,
     feeds: new Map(),
     feedMeta: new Map(),
@@ -646,6 +647,9 @@
   AuthError.prototype = Object.create(Error.prototype);
 
   async function apiFetch(path, options) {
+    if (state.disconnected && options && options.method && options.method !== 'GET') {
+      throw new Error('Disconnected. Wait for the workspace to reconnect.');
+    }
     var opts = Object.assign({ credentials: 'same-origin' }, options || {});
     opts.headers = Object.assign({}, opts.headers || {});
     if (opts.body !== undefined && typeof opts.body !== 'string') {
@@ -957,15 +961,19 @@
     }
     dom.managerSection.hidden = false;
     var status = normalizeStatus(state.manager.status);
+    dom.managerStatusBadge.setAttribute('aria-live', 'polite');
     var isSelected = state.selected === MANAGER_KEY;
     var unread = state.unread.get(MANAGER_KEY) || 0;
     var tok = totalTokens(state.manager.tokens);
 
     dom.managerOpenBtn.classList.toggle('is-selected', isSelected);
     dom.managerOpenBtn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+    if (status === 'working' && dom.managerDot.dataset.status !== status && !state.disconnected) {
+      ringOnce(dom.managerDot);
+    }
     dom.managerDot.setAttribute('data-status', status);
     dom.managerStatusBadge.setAttribute('data-status', status);
-    dom.managerStatusBadge.textContent = statusLabel(status);
+    if (dom.managerStatusBadge.textContent !== statusLabel(status)) dom.managerStatusBadge.textContent = statusLabel(status);
     dom.managerTokens.textContent = formatCompactNumber(tok) + ' tok';
     var maximum = Array.from(state.agents.values()).reduce(function (max, agent) {
       return Math.max(max, totalTokens(agent.tokens));
@@ -1040,6 +1048,138 @@
     dom.htopUptime.textContent = fmtElapsed(Date.now() - state.startedAt);
   }
 
+  // Keep transition history independent of filtering and DOM lifetime.
+  var previousStatuses = new Map();
+  var decisions = new Map();
+  var reasons = new Map();
+  var drafts = new Map();
+  var announcements = procCell('sr-only', '');
+  announcements.setAttribute('aria-live', 'polite');
+  announcements.setAttribute('aria-atomic', 'true');
+  dom.agentList.before(announcements);
+  var activeDetail = document.createElement('div');
+  dom.activeAgentName.closest('.agent-title-row').after(activeDetail);
+
+  function ringOnce(dot) {
+    if (!dot.animate || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    dot.animate([{ boxShadow: '0 0 0 0 var(--st-working-dot)' },
+      { boxShadow: '0 0 0 7px transparent' }], { duration: 200, iterations: 1 });
+  }
+
+  function agentInk(name) {
+    var hash = 0x811c9dc5;
+    new TextEncoder().encode(name).forEach(function (byte) {
+      hash = Math.imul(hash ^ byte, 0x01000193);
+    });
+    return 'var(--agent-' + ((hash >>> 0) % 8 + 1) + ')';
+  }
+
+  function updateReason(name, messages) {
+    var error = messages.slice().reverse().find(function (msg) { return msg.role === 'error'; });
+    if (error) reasons.set(name, extractMessageText(error));
+  }
+
+  async function loadReason(agent) {
+    var name = agent.name;
+    try {
+      var feed = await apiFetch('/api/agents/' + encodeURIComponent(name) + '/feed?limit=10');
+      if (state.agents.get(name)?.status !== 'error' || reasons.has(name)) return;
+      updateReason(name, Array.isArray(feed) ? feed : feed.messages || []);
+      renderSidebar();
+      if (state.selected === name) renderActiveHeader();
+    } catch (_) { /* The full feed has its own retry control. */ }
+  }
+
+  function renderDetail(box, agent) {
+    var name = agent.name;
+    var waiting = agent.status === 'waiting';
+    var id = agent.waiting_id;
+    var decision = decisions.get(id);
+    var reason = agent.error_reason || agent.error || agent.last_error || agent.reason || reasons.get(name);
+    var signature = JSON.stringify([name, agent.status, id, agent.mode, agent.next_mode,
+      agent.allow_disabled_reason, agent.operation, agent.task, reason, decision, state.disconnected]);
+    if (box.signature === signature) return;
+    box.signature = signature;
+    box.replaceChildren();
+    box.hidden = !waiting && agent.status !== 'error';
+    if (box.hidden) return;
+    if (!waiting) {
+      var details = document.createElement('details');
+      var summary = document.createElement('summary');
+      summary.textContent = String(reason || 'Agent failed. Check the conversation for details.').split(/\r?\n/)[0];
+      details.append(summary, procCell('error-full', reason || 'No additional details available.'));
+      box.className = 'agent-error';
+      box.appendChild(details);
+      return;
+    }
+    box.className = 'permission';
+    var step = agent.next_mode ? (agent.mode || 'Current mode') + ' \u2192 ' + agent.next_mode : '';
+    var unavailable = agent.allow_disabled_reason || (!step && 'No safe permission step is available.');
+    box.appendChild(procCell('operation', agent.operation || agent.task || 'Permission requested'));
+    box.appendChild(procCell('permission-mode', unavailable || step));
+    var actions = document.createElement('div');
+    actions.className = 'permission-actions';
+    ['allow', 'deny'].forEach(function (choice) {
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'btn btn-sm ' + (choice === 'allow' ? 'btn-primary' : 'btn-secondary');
+      button.textContent = choice === 'allow' ? 'Allow' : 'Deny';
+      button.dataset.decision = choice;
+      button.disabled = !id || state.disconnected || Boolean(decision && decision.pending) ||
+        (choice === 'allow' && Boolean(unavailable));
+      button.addEventListener('click', function () { decide(name, id, choice); });
+      actions.appendChild(button);
+    });
+    box.appendChild(actions);
+    if (decision && decision.error) {
+      var failure = procCell('field-error', decision.error);
+      failure.setAttribute('role', 'status');
+      box.appendChild(failure);
+    }
+  }
+
+  function refreshDecisions() {
+    renderSidebar();
+    renderActiveHeader();
+  }
+
+  async function decide(name, id, choice) {
+    var agent = state.agents.get(name);
+    var current = decisions.get(id);
+    if (!id || !agent || agent.status !== 'waiting' || agent.waiting_id !== id ||
+        state.disconnected || state.unauthorized || (current && current.pending) ||
+        (choice === 'allow' && (!agent.next_mode || agent.allow_disabled_reason))) return;
+    var request = { pending: true };
+    decisions.set(id, request);
+    refreshDecisions();
+    try {
+      var result = await apiFetch('/api/agents/' + encodeURIComponent(name) + '/permission', {
+        method: 'POST', body: { decision: choice, waiting_id: id }
+      });
+      if (!result || !result.agent || result.agent.name !== name) throw new Error('Could not confirm the decision.');
+      var latest = state.agents.get(name);
+      if (latest && latest.status === 'waiting' && latest.waiting_id === id) {
+        handleWsEvent({ type: 'agent', agent: result.agent });
+      }
+      decisions.delete(id);
+    } catch (err) {
+      if (err instanceof AuthError) return;
+      request.error = err.message;
+      showToast('Decision failed. ' + err.message, 'error');
+      refreshDecisions();
+      try {
+        await loadAgents();
+        request.pending = false;
+        if (!state.agents.has(name) || state.agents.get(name).waiting_id !== id) decisions.delete(id);
+      } catch (error) {
+        request.refreshFailed = true;
+        request.error += ' Refresh failed. Try again above.';
+        showDashboardError(error);
+      }
+    }
+    refreshDecisions();
+  }
+
   function createSidebarAgentNode(name) {
     var btn = document.createElement('button');
     btn.type = 'button';
@@ -1078,12 +1218,33 @@
     var meterFill = meter.querySelector('.token-meter-fill');
     btn.appendChild(meter);
 
-    return { btn: btn, dot: dot, unreadEl: unreadEl, providerEl: providerEl, stateEl: stateEl, taskEl: taskEl, usageEl: usageEl, meter: meter, meterFill: meterFill, sig: '' };
+    var row = document.createElement('div');
+    row.className = 'agent-row';
+    var detail = document.createElement('div');
+    row.append(btn, detail);
+    return { row: row, detail: detail, btn: btn, dot: dot, unreadEl: unreadEl, providerEl: providerEl, stateEl: stateEl, taskEl: taskEl, usageEl: usageEl, meter: meter, meterFill: meterFill, sig: '' };
   }
 
   function renderSidebar() {
     if (state.view === 'usage') renderBars();
     var agents = Array.from(state.agents.values());
+    var changes = [];
+    var started = new Set();
+    agents.forEach(function (agent) {
+      var name = agent.name;
+      var before = previousStatuses.get(name);
+      var status = normalizeStatus(agent.status);
+      if (before === status) return;
+      previousStatuses.set(name, status);
+      if (before) changes.push(name + ' ' + statusLabel(status));
+      if (status === 'working' && !state.disconnected) started.add(name);
+      if (status !== 'error') reasons.delete(name);
+      else if (!agent.error && !agent.error_reason && !agent.last_error && !agent.reason) {
+        updateReason(name, state.feeds.get(name) || []);
+        if (!reasons.has(name)) loadReason(agent);
+      }
+    });
+    if (changes.length) announcements.textContent = changes.join(', ');
     var working = agents.filter(function (a) { return normalizeStatus(a.status) === 'working'; });
     document.getElementById('header-working').textContent = state.agentsLoaded ? String(working.length) : '\u2014';
     var allAgents = agents.filter(function (a) {
@@ -1098,6 +1259,9 @@
       return (state.statusFilter === 'all' || normalizeStatus(a.status) === state.statusFilter) &&
         [a.name, a.backend, a.model, a.task, a.cwd, a.status, statusLabel(a.status)].join(' ').toLowerCase().indexOf(q) !== -1;
     });
+    visible.sort(function (a, b) {
+      return Number(b.status === 'waiting') - Number(a.status === 'waiting');
+    });
     dom.agentList.setAttribute('aria-busy', state.agentsLoaded || state.agentsError ? 'false' : 'true');
     dom.agentCount.textContent = visible.length === allAgents.length ? String(allAgents.length) : visible.length + '/' + allAgents.length;
     dom.agentCount.setAttribute('aria-label', visible.length + ' of ' + allAgents.length + ' agents shown');
@@ -1109,13 +1273,14 @@
     // Remove nodes no longer visible
     state.sidebarNodes.forEach(function (entry, key) {
       if (!visibleNames.has(key)) {
-        entry.btn.remove();
+        entry.row.remove();
         state.sidebarNodes.delete(key);
       }
     });
 
     if (visible.length === 0) {
       dom.sidebarEmpty.hidden = false;
+      dom.sidebarEmpty.classList.toggle('is-loading', !state.agentsLoaded && !state.agentsError);
       var emptyMsg = dom.sidebarEmpty.querySelector('p');
       if (emptyMsg) {
         emptyMsg.textContent = !state.agentsLoaded ? (state.agentsError ? 'Agents could not be loaded. Use Try again above.' : 'Loading your agents…') : (q || state.statusFilter !== 'all') ? 'No agents match. Try another search or clear the filters.' : 'No active agents yet. Create one to get started, or show stopped agents.';
@@ -1125,6 +1290,7 @@
     }
 
     dom.sidebarEmpty.hidden = true;
+    var focused = dom.agentList.contains(document.activeElement) ? document.activeElement : null;
     var expectedAfter = dom.sidebarEmpty;
 
     visible.forEach(function (agent) {
@@ -1164,11 +1330,18 @@
         entry.usageEl.textContent = formatCompactNumber(tok) + ' tokens · ' + (costStr === '-' ? '-' : costStr + ' estimated');
         entry.meterFill.style.width = pct + '%';
       }
-      if (entry.btn.previousElementSibling !== expectedAfter) {
-        expectedAfter.insertAdjacentElement('afterend', entry.btn);
+      entry.row.dataset.status = status;
+      renderDetail(entry.detail, agent);
+      if (entry.row.previousElementSibling !== expectedAfter) {
+        expectedAfter.insertAdjacentElement('afterend', entry.row);
       }
-      expectedAfter = entry.btn;
+      expectedAfter = entry.row;
+      if (started.has(name)) {
+        var inFeed = isSelected && mobileLayout.matches && shell.dataset.tab === 'feed';
+        ringOnce(inFeed ? dom.activeStatusDot : entry.dot);
+      }
     });
+    if (focused && focused.isConnected && focused !== document.activeElement) focused.focus({ preventScroll: true });
   }
 
   // ------------------------------------------------------------------------
@@ -1179,6 +1352,7 @@
     var agent = isManager ? state.manager : (state.selected ? state.agents.get(state.selected) : null);
     if (!agent) {
       dom.emptyStage.hidden = false;
+      dom.emptyStage.querySelector('h1').textContent = state.agents.size ? 'Select an agent' : 'Create your first agent';
       dom.agentStage.hidden = true;
       updateActionBar();
       return;
@@ -1188,6 +1362,10 @@
     dom.agentStage.hidden = false;
 
     var status = normalizeStatus(agent.status);
+    if (isManager) {
+      activeDetail.hidden = true;
+      activeDetail.signature = null;
+    } else renderDetail(activeDetail, agent);
     dom.activeStatusDot.setAttribute('data-status', status);
     dom.activeAgentName.textContent = isManager ? 'Manager' : agent.name;
     dom.activeStatusBadge.setAttribute('data-status', status);
@@ -1232,10 +1410,11 @@
 
     dom.stopAgentBtn.hidden = isManager;
     dom.removeAgentBtn.hidden = isManager;
-    dom.stopAgentBtn.disabled = status === 'stopped' || state.stopping.has(state.selected);
-    dom.composerSendBtn.disabled = (!isManager && status === 'stopped') || state.sending.has(state.selected) || hasUploadingAttachments('composer');
-    dom.composerInput.disabled = !isManager && status === 'stopped';
-    dom.composerAttachBtn.disabled = !isManager && status === 'stopped';
+    dom.removeAgentBtn.disabled = Boolean(state.disconnected);
+    dom.stopAgentBtn.disabled = state.disconnected || status === 'stopped' || state.stopping.has(state.selected);
+    dom.composerSendBtn.disabled = state.disconnected || (!isManager && status === 'stopped') || state.sending.has(state.selected) || hasUploadingAttachments('composer');
+    dom.composerInput.disabled = state.disconnected || (!isManager && status === 'stopped');
+    dom.composerAttachBtn.disabled = state.disconnected || (!isManager && status === 'stopped');
     dom.composerInput.placeholder = status === 'stopped' && !isManager ? 'This agent has stopped. Create a new agent to continue.' : 'Write a message…';
     updateActionBar();
   }
@@ -1383,7 +1562,7 @@
       try { URL.revokeObjectURL(item.thumbUrl); } catch (_) {}
       item.thumbUrl = null;
     }
-    if (!skipDelete && item.id) {
+    if (!state.disconnected && !skipDelete && item.id) {
       fetch('/api/uploads/' + encodeURIComponent(item.id), { method: 'DELETE', credentials: 'same-origin' }).catch(function () {});
     }
     renderAttachments(scope);
@@ -1402,7 +1581,7 @@
         try { URL.revokeObjectURL(item.thumbUrl); } catch (_) {}
         item.thumbUrl = null;
       }
-      if (deleteRemote && item.id) {
+      if (!state.disconnected && deleteRemote && item.id) {
         fetch('/api/uploads/' + encodeURIComponent(item.id), { method: 'DELETE', credentials: 'same-origin' }).catch(function () {});
       }
     });
@@ -1411,7 +1590,7 @@
   }
 
   function uploadAttachment(scope, file) {
-    if (!file) return;
+    if (!file || state.disconnected) return;
     var name = file.name || ('pasted-image.' + ((file.type && file.type.split('/')[1]) || 'png'));
     var mime = file.type || 'application/octet-stream';
     var size = Number(file.size) || 0;
@@ -1732,6 +1911,11 @@
     var roleTag = document.createElement('span');
     roleTag.className = 'msg-role-tag';
     roleTag.textContent = ROLE_LABELS[role] || role;
+    if (role === 'agent') {
+      var author = agentName === MANAGER_KEY ? 'Manager' : agentName;
+      article.style.setProperty('--agent-ink', agentInk(author));
+      roleTag.textContent = author;
+    }
     roleWrap.appendChild(roleTag);
 
     header.appendChild(roleWrap);
@@ -1779,7 +1963,11 @@
     if (card.getAttribute('data-role') !== role) {
       card.setAttribute('data-role', role);
       var roleTag = card.querySelector('.msg-role-tag');
-      if (roleTag) roleTag.textContent = ROLE_LABELS[role] || role;
+      if (roleTag) {
+        var author = agentName === MANAGER_KEY ? 'Manager' : agentName;
+        roleTag.textContent = role === 'agent' ? author : ROLE_LABELS[role] || role;
+        if (role === 'agent') card.style.setProperty('--agent-ink', agentInk(author));
+      }
     }
     var body = card.querySelector('.msg-body');
     if (body) populateMessageBody(body, role, text, agentName, skipCache);
@@ -1787,6 +1975,11 @@
 
   function isNearBottom(el) {
     return el.scrollHeight - el.scrollTop - el.clientHeight < 12;
+  }
+
+  // A refresh or resize may finish before the scroll event reaches its animation frame.
+  function readerMovedUp() {
+    return dom.chatFeed.clientHeight && dom.chatFeed.scrollTop < state.pinnedTop && !isNearBottom(dom.chatFeed);
   }
 
   function scrollFeedToBottom(instant) {
@@ -1799,6 +1992,7 @@
     } else {
       dom.chatFeed.scrollTop = dom.chatFeed.scrollHeight;
     }
+    state.pinnedTop = dom.chatFeed.scrollTop;
     dom.jumpLatestBtn.hidden = true;
   }
 
@@ -1888,7 +2082,7 @@
   function renderFullFeed(agentName, preservePosition) {
     flushStreamUpdates();
     var position = dom.chatFeed.scrollTop;
-    var follow = !preservePosition || state.followLatest;
+    var follow = !preservePosition || (state.followLatest && !readerMovedUp());
     state.renderedFeed = agentName;
     state.feedNodeMap.clear();
     dom.chatFeed.setAttribute('aria-busy', 'false');
@@ -1949,6 +2143,7 @@
     ensureOlderControl(agentName);
     if (follow) scrollFeedToBottom(true);
     else {
+      state.followLatest = false;
       dom.chatFeed.scrollTop = position;
       dom.jumpLatestBtn.hidden = false;
     }
@@ -2160,6 +2355,7 @@
     } catch (err) {
       if (version === state.agentRequest) {
         state.agentsError = true;
+        if (!state.disconnected && !(err instanceof AuthError)) showDashboardError(err);
         renderSidebar();
       }
       throw err;
@@ -2171,9 +2367,19 @@
     (Array.isArray(list) ? list : []).forEach(function (a) {
       if (a && a.name) next.set(String(a.name), a);
     });
+    previousStatuses.forEach(function (_, name) {
+      if (!next.has(name)) {
+        previousStatuses.delete(name);
+        reasons.delete(name);
+      }
+    });
     state.agents = next;
+    decisions.forEach(function (request, id) {
+      if (request.refreshFailed) decisions.delete(id);
+    });
 
     if (state.selected && state.selected !== MANAGER_KEY && !state.agents.has(state.selected)) {
+      switchDraft(null);
       state.selected = null;
     }
     if (!state.selected && state.managerProbed && (state.manager.available || state.agents.size > 0)) {
@@ -2214,7 +2420,11 @@
         meta.serverPaginated = name !== MANAGER_KEY && (explicitMore !== null ? explicitMore : rawLen >= FEED_PAGE_SIZE);
         meta.hasMore = meta.serverPaginated;
       }
-      if (state.selected === name) renderFullFeed(name, false);
+      if (state.agents.get(name)?.status === 'error') {
+        updateReason(name, items);
+        refreshDecisions();
+      }
+      if (state.selected === name) renderFullFeed(name, true);
     } finally {
       if (state.feedRequests.get(name) === request) state.feedRequests.delete(name);
     }
@@ -2425,13 +2635,24 @@
     }
   }
 
-  async function selectAgent(name, background) {
+  function switchDraft(name) {
+    if (state.selected === name) return;
+    if (state.selected) drafts.set(state.selected, { text: dom.composerInput.value, files: state.attachments.composer });
+    var draft = drafts.get(name);
+    dom.composerInput.value = draft ? draft.text : '';
+    state.attachments.composer = draft ? draft.files : [];
+    drafts.delete(name);
+    renderAttachments('composer');
+  }
+
+  async function selectAgent(name, background, keepFocus) {
     if (!name) return;
     if (name !== MANAGER_KEY && !state.agents.has(name)) return;
     if (!background) setView('agents');
     var changed = state.selected !== name || state.renderedFeed !== name;
+    switchDraft(name);
     state.selected = name;
-    if (changed) state.followLatest = true;
+    if (changed) { state.followLatest = true; state.pinnedTop = 0; }
     state.unread.delete(name);
     renderSidebar();
     renderManager();
@@ -2441,7 +2662,8 @@
       if (state.feeds.has(name)) renderFullFeed(name);
       else showFeedState('Loading conversation…', true);
     }
-    if (!background && !document.getElementById('app-shell').inert && !dom.composerInput.disabled) dom.composerInput.focus();
+    if (changed) resizeComposer();
+    if (!background && !keepFocus && state.agents.get(name)?.status !== 'waiting' && !document.getElementById('app-shell').inert && !dom.composerInput.disabled) dom.composerInput.focus();
 
     try {
       await loadFeed(name);
@@ -2456,12 +2678,56 @@
   // ------------------------------------------------------------------------
   // WebSocket Stream with Exponential Backoff
   // ------------------------------------------------------------------------
+  var offlineBanner = document.createElement('div');
+  offlineBanner.className = 'dashboard-notice offline-banner';
+  offlineBanner.hidden = true;
+  var offlineText = procCell('', '');
+  offlineText.setAttribute('role', 'status');
+  var retrySocket = document.createElement('button');
+  retrySocket.type = 'button';
+  retrySocket.className = 'btn btn-secondary';
+  retrySocket.textContent = 'Retry now';
+  offlineBanner.append(offlineText, retrySocket);
+  dom.dashboardNotice.before(offlineBanner);
+  var countdown;
+  retrySocket.addEventListener('click', function () {
+    window.clearTimeout(state.wsReconnectTimer);
+    connectWebSocket();
+  });
+
+  function showDashboardError(error) {
+    dom.dashboardNotice.hidden = false;
+    dom.dashboardNotice.dataset.tone = 'error';
+    dom.dashboardNoticeText.textContent = 'Some workspace data could not be loaded. ' + error.message;
+    dom.dashboardRetry.hidden = false;
+  }
+
+  function setDisconnected(offline) {
+    state.disconnected = offline;
+    offlineBanner.hidden = !offline;
+    document.querySelectorAll('input, select, textarea, .new-agent-btn, #stage-new-agent-btn, #empty-new-agent-btn, ' +
+      '#create-agent-submit, #modal-attach-btn, #confirm-remove-btn, #workspace-switch-btn, #ws-switch-submit, ' +
+      '#ws-fp-use-btn, .attach-remove, .example-btn').forEach(function (control) {
+      if (offline && !control.disabled) {
+        control.dataset.offline = 'true';
+        control.disabled = true;
+      } else if (!offline && control.dataset.offline) {
+        delete control.dataset.offline;
+        control.disabled = false;
+      }
+    });
+    refreshDecisions();
+  }
+
   function connectWebSocket() {
     if (state.unauthorized) return;
     if (state.ws && (state.ws.readyState === WebSocket.OPEN || state.ws.readyState === WebSocket.CONNECTING)) {
       return;
     }
 
+    window.clearInterval(countdown);
+    retrySocket.disabled = true;
+    offlineText.textContent = 'Reconnecting...';
     var proto = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
     var url = proto + window.location.host + '/ws';
     setWsPill('connecting', state.wsHasConnectedOnce ? 'Reconnecting' : 'Connecting');
@@ -2475,15 +2741,25 @@
     }
     state.ws = ws;
 
-    ws.addEventListener('open', function () {
-      var isReconnect = state.wsHasConnectedOnce;
+    ws.addEventListener('open', async function () {
+      if (state.ws !== ws || state.unauthorized) return;
+      if (state.disconnected) {
+        offlineText.textContent = 'Connected. Refreshing workspace...';
+        try {
+          await refreshAllAfterReconnect();
+        } catch (error) {
+          if (state.ws === ws && !state.unauthorized) {
+            showToast('Could not refresh the workspace. ' + error.message, 'error');
+            ws.close();
+          }
+          return;
+        }
+        if (state.ws !== ws || ws.readyState !== WebSocket.OPEN || state.unauthorized) return;
+        setDisconnected(false);
+      }
       state.wsHasConnectedOnce = true;
       state.wsAttempt = 0;
       setWsPill('open', 'Live');
-
-      if (isReconnect && !state.unauthorized) {
-        refreshAllAfterReconnect();
-      }
     });
 
     ws.addEventListener('message', function (ev) {
@@ -2497,6 +2773,7 @@
     });
 
     ws.addEventListener('close', function (ev) {
+      if (state.ws !== ws) return;
       state.ws = null;
       if (ev.code === 4001 || ev.code === 4401) {
         showUnauthorized();
@@ -2519,6 +2796,15 @@
     var delay = Math.min(30000, 1000 * Math.pow(2, state.wsAttempt)) + Math.floor(Math.random() * 400);
     state.wsAttempt = Math.min(state.wsAttempt + 1, 6);
     setWsPill('connecting', 'Reconnecting');
+    setDisconnected(true);
+    retrySocket.disabled = false;
+    var deadline = Date.now() + delay;
+    function tick() {
+      offlineText.textContent = 'Disconnected. Retrying in ' + Math.max(1, Math.ceil((deadline - Date.now()) / 1000)) + 's.';
+    }
+    tick();
+    window.clearInterval(countdown);
+    countdown = window.setInterval(tick, 1000);
     state.wsReconnectTimer = window.setTimeout(function () {
       state.wsReconnectTimer = null;
       connectWebSocket();
@@ -2526,23 +2812,12 @@
   }
 
   async function refreshAllAfterReconnect() {
-    try {
-      var tasks = [loadAgents(), loadQuota(), loadWorkspace(), loadStats()];
-      if (state.view === 'usage') {
-        tasks.push(loadUsage());
-      } else if (state.view === 'skills') {
-        tasks.push(loadSkills());
-      }
-      if (state.changesOpen) {
-        tasks.push(loadChanges());
-      }
-      await Promise.all(tasks);
-      if (state.selected === MANAGER_KEY || (state.selected && state.agents.has(state.selected))) {
-        await loadFeed(state.selected);
-      }
-    } catch (err) {
-      if (!(err instanceof AuthError)) showToast('Could not refresh the workspace. ' + err.message, 'error');
-    }
+    var tasks = [loadAgents(), loadQuota(), loadWorkspace(), loadStats()];
+    if (state.view === 'usage') tasks.push(loadUsage());
+    if (state.view === 'skills') tasks.push(loadSkills());
+    if (state.changesOpen) tasks.push(loadChanges());
+    await Promise.all(tasks);
+    if (state.selected === MANAGER_KEY || state.agents.has(state.selected)) await loadFeed(state.selected);
   }
 
   function handleWsEvent(ev) {
@@ -2565,7 +2840,13 @@
         return;
       }
       var prev = state.agents.get(name) || {};
-      state.agents.set(name, Object.assign({}, prev, ev.agent));
+      var updated = Object.assign({}, prev, ev.agent);
+      if (updated.status !== 'waiting' || (ev.agent.status === 'waiting' && !ev.agent.waiting_id)) {
+        delete updated.waiting_id;
+        delete updated.next_mode;
+        delete updated.allow_disabled_reason;
+      }
+      state.agents.set(name, updated);
       if (!state.selected) {
         selectAgent(name, true);
       }
@@ -2583,6 +2864,10 @@
       var msgTarget = String(ev.name);
       if (state.manager.available && msgTarget.toLowerCase() === String(state.manager.name || 'manager').toLowerCase() && !state.agents.has(msgTarget)) {
         msgTarget = MANAGER_KEY;
+      }
+      if (ev.msg.role === 'error' && state.agents.get(msgTarget)?.status === 'error') {
+        updateReason(msgTarget, [ev.msg]);
+        refreshDecisions();
       }
       appendMessageToFeed(msgTarget, ev.msg);
       return;
@@ -2610,6 +2895,9 @@
   }
 
   function removeAgentFromState(name) {
+    previousStatuses.delete(name);
+    reasons.delete(name);
+    drafts.delete(name);
     state.agents.delete(name);
     state.feeds.delete(name);
     state.feedMeta.delete(name);
@@ -2617,6 +2905,8 @@
     state.feedRequests.delete(name);
     if (state.selected === name) {
       var nextKey = state.agents.size > 0 ? state.agents.keys().next().value : null;
+      switchDraft(null);
+      drafts.delete(name);
       state.selected = null;
       renderSidebar();
       renderActiveHeader();
@@ -2669,6 +2959,7 @@
   }
 
   function stopBackgroundLoops() {
+    window.clearInterval(countdown);
     clearStreamTimers();
     if (state.usageTimer) { window.clearInterval(state.usageTimer); state.usageTimer = null; }
     if (state.clockTimer) { window.clearInterval(state.clockTimer); state.clockTimer = null; }
@@ -3948,7 +4239,12 @@
         dom.composerInput.value = '';
         resizeComposer();
       }
-      clearAttachments('composer', false);
+      if (state.selected === target) clearAttachments('composer', false);
+      else if (drafts.has(target)) {
+        var draft = drafts.get(target);
+        if (draft.text === submittedDraft) draft.text = '';
+        draft.files = [];
+      }
       showToast('Message sent to ' + (target === MANAGER_KEY ? 'Manager' : target) + '.');
 
       // If WS is closed or doesn't echo promptly, refresh feed cleanly
@@ -4044,6 +4340,9 @@
   var tabs = Array.from(document.querySelectorAll('.mobile-tabs [role="tab"]'));
 
   function showTab(name) {
+    if (mobileLayout.matches && name !== 'feed' && dom.chatFeed.clientHeight) {
+      state.followLatest = isNearBottom(dom.chatFeed);
+    }
     shell.dataset.tab = name;
     tabs.forEach(function (tab) {
       var selected = tab.dataset.tab === name;
@@ -4099,7 +4398,13 @@
       fitViewport();
     }
     new ResizeObserver(function () {
-      if (state.followLatest && dom.chatFeed.clientHeight) scrollFeedToBottom(true);
+      if (!state.followLatest || !dom.chatFeed.clientHeight) return;
+      if (readerMovedUp()) {
+        state.followLatest = false;
+        dom.jumpLatestBtn.hidden = false;
+        return;
+      }
+      scrollFeedToBottom(true);
     }).observe(dom.chatFeed);
   }
 
@@ -4164,7 +4469,60 @@
   // ------------------------------------------------------------------------
   // Event Listeners
   // ------------------------------------------------------------------------
+  function bindAgentShortcuts() {
+    var help = dom.shortcutsModal.querySelector('.shortcuts-list');
+    [['j / k', 'Next / previous agent'], ['a / d', 'Allow / deny selected request'],
+      ['/', 'Focus message input']].forEach(function (pair) {
+      var row = document.createElement('div');
+      var term = document.createElement('dt');
+      var description = document.createElement('dd');
+      term.textContent = pair[0];
+      description.textContent = pair[1];
+      row.append(term, description);
+      help.appendChild(row);
+    });
+    var label = document.createElement('label');
+    var enabled = document.createElement('input');
+    enabled.type = 'checkbox';
+    enabled.checked = true;
+    try { enabled.checked = localStorage.getItem('crewtop-single-keys') !== 'off'; } catch (_) {}
+    enabled.addEventListener('change', function () {
+      try { localStorage.setItem('crewtop-single-keys', enabled.checked ? 'on' : 'off'); } catch (_) {}
+    });
+    label.append(enabled, ' Enable single-key shortcuts');
+    help.before(label);
+    document.addEventListener('keydown', function (e) {
+      if (!enabled.checked || e.defaultPrevented || e.repeat || e.isComposing || e.keyCode === 229 ||
+          e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || currentModal() || e.target.isContentEditable ||
+          e.target.closest?.('input, textarea, select, [role="textbox"]')) return;
+      if (e.key === 'j' || e.key === 'k') {
+        var items = Array.from(dom.agentList.querySelectorAll('.agent-item'));
+        if (!items.length) return;
+        var index = items.findIndex(function (item) { return item.dataset.agentName === state.selected; });
+        var next = index < 0 ? (e.key === 'j' ? 0 : items.length - 1) :
+          (index + (e.key === 'j' ? 1 : -1) + items.length) % items.length;
+        e.preventDefault();
+        selectAgent(items[next].dataset.agentName, false, true);
+        items[next].scrollIntoView({ block: 'nearest' });
+      } else if (e.key === '/' && !state.disconnected) {
+        e.preventDefault();
+        setView('agents');
+        dom.composerInput.focus();
+      } else if ((e.key === 'a' || e.key === 'd') && state.view === 'agents' &&
+                 (!mobileLayout.matches || shell.dataset.tab === 'feed')) {
+        var action = activeDetail.querySelector('[data-decision="' + (e.key === 'a' ? 'allow' : 'deny') + '"]');
+        if (!action || action.disabled || activeDetail.hidden || !state.selected || state.selected === MANAGER_KEY) return;
+        e.preventDefault();
+        action.click();
+      }
+    });
+  }
+
   function bindEvents() {
+    bindAgentShortcuts();
+    Array.from(dom.statusFilter.options).forEach(function (option) {
+      if (option.value !== 'all') option.textContent = statusLabel(option.value);
+    });
     var chartResizeFrame;
     window.addEventListener('resize', function () {
       window.cancelAnimationFrame(chartResizeFrame);
@@ -4358,6 +4716,7 @@
         feedScrollRaf = 0;
         if (!dom.chatFeed.clientHeight) return;
         var nearBottom = isNearBottom(dom.chatFeed);
+        if (nearBottom) state.pinnedTop = dom.chatFeed.scrollTop;
         if (state.followLatest !== nearBottom) {
           state.followLatest = nearBottom;
           dom.jumpLatestBtn.hidden = nearBottom;
@@ -4525,9 +4884,7 @@
       startUsagePolling();
     } catch (err) {
       if (!(err instanceof AuthError)) {
-        dom.dashboardNotice.setAttribute('data-tone', 'error');
-        dom.dashboardNoticeText.textContent = 'Some workspace data could not be loaded. ' + err.message;
-        dom.dashboardRetry.hidden = false;
+        showDashboardError(err);
         connectWebSocket();
         startUsagePolling();
       }
