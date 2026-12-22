@@ -228,14 +228,12 @@
   var MD_CACHE_MAX = 1500;
   var mdCache = new Map();
 
-  function renderMarkdownCached(raw, skipCache) {
+  function renderMarkdownCached(raw) {
     var key = String(raw == null ? '' : raw);
-    if (!skipCache) {
-      var hit = mdCache.get(key);
-      if (hit !== undefined) return hit;
-    }
+    var hit = mdCache.get(key);
+    if (hit !== undefined) return hit;
     var rendered = renderMarkdown(key);
-    if (!skipCache && key.length <= 20000) {
+    if (key.length <= 20000) {
       if (mdCache.size >= MD_CACHE_MAX) {
         mdCache.delete(mdCache.keys().next().value);
       }
@@ -396,7 +394,6 @@
     agentsError: false,
     metaLoaded: false,
     feedRequests: new Map(),
-    feedSequence: 0,
     followLatest: true,
     renderedFeed: null,
     creating: false,
@@ -1801,12 +1798,12 @@
     return acts.length < list.length ? line + ' (' + (list.length - acts.length) + ' invalid skipped)' : line;
   }
 
-  function renderManagerBody(body, text, skipCache) {
+  function renderManagerBody(body, text) {
     splitActionBlocks(text).forEach(function (part) {
       if (part.raw == null) {
         if (!part.text.trim()) return;
         var div = document.createElement('div');
-        div.innerHTML = renderMarkdownCached(part.text, skipCache);
+        div.innerHTML = renderMarkdownCached(part.text);
         body.appendChild(div);
         return;
       }
@@ -1827,7 +1824,17 @@
     });
   }
 
-  function populateMessageBody(body, role, text, agentName, skipCache) {
+  function populateMessageBody(body, role, text, agentName, streaming) {
+    body.classList.toggle('stream-tail', Boolean(streaming && role === 'agent'));
+    if (streaming && role === 'agent') {
+      var tail = body.firstChild;
+      if (tail && tail.nodeType === Node.TEXT_NODE && !tail.nextSibling && text.startsWith(tail.data)) {
+        tail.appendData(text.slice(tail.length));
+      } else {
+        body.textContent = text;
+      }
+      return;
+    }
     var isLongToolOutput = role === 'tool' || role === 'result';
     if (isLongToolOutput) {
       body.classList.remove('md');
@@ -1884,14 +1891,14 @@
       body.classList.add('md');
       if (role === 'agent' && (agentName || state.selected) === MANAGER_KEY) {
         body.textContent = '';
-        renderManagerBody(body, text, skipCache);
+        renderManagerBody(body, text);
       } else {
-        body.innerHTML = renderMarkdownCached(text, skipCache);
+        body.innerHTML = renderMarkdownCached(text);
       }
     }
   }
 
-  function createMessageElement(msg, agentName, skipCache) {
+  function createMessageElement(msg, agentName, streaming) {
     var role = normalizeRole(msg.role);
     var text = extractMessageText(msg);
 
@@ -1930,7 +1937,7 @@
 
     var body = document.createElement('div');
     body.className = 'msg-body';
-    populateMessageBody(body, role, text, agentName, skipCache);
+    populateMessageBody(body, role, text, agentName, streaming);
 
     article.appendChild(header);
     article.appendChild(body);
@@ -1957,7 +1964,7 @@
     return article;
   }
 
-  function updateMessageElement(card, msg, agentName, skipCache) {
+  function updateMessageElement(card, msg, agentName, streaming) {
     var role = normalizeRole(msg.role);
     var text = extractMessageText(msg);
     if (card.getAttribute('data-role') !== role) {
@@ -1970,42 +1977,111 @@
       }
     }
     var body = card.querySelector('.msg-body');
-    if (body) populateMessageBody(body, role, text, agentName, skipCache);
+    if (body) populateMessageBody(body, role, text, agentName, streaming);
   }
 
-  function isNearBottom(el) {
-    return el.scrollHeight - el.scrollTop - el.clientHeight < 12;
-  }
-
-  // A refresh or resize may finish before the scroll event reaches its animation frame.
-  function readerMovedUp() {
-    return dom.chatFeed.clientHeight && dom.chatFeed.scrollTop < state.pinnedTop && !isNearBottom(dom.chatFeed);
-  }
-
-  function scrollFeedToBottom(instant) {
-    state.followLatest = true;
-    if (instant) {
-      var prev = dom.chatFeed.style.scrollBehavior;
-      dom.chatFeed.style.scrollBehavior = 'auto';
-      dom.chatFeed.scrollTop = dom.chatFeed.scrollHeight;
-      dom.chatFeed.style.scrollBehavior = prev;
-    } else {
-      dom.chatFeed.scrollTop = dom.chatFeed.scrollHeight;
-    }
-    state.pinnedTop = dom.chatFeed.scrollTop;
-    dom.jumpLatestBtn.hidden = true;
-  }
-
-  var FEED_PAGE_SIZE = 60;
+  var FEED_PAGE_SIZE = 100;
+  var FEED_WINDOW = 300;
   var STREAM_THROTTLE_MS = 100;
+
+  // History and streaming patches are silent. Only completed arrivals enter this region.
+  dom.chatFeed.setAttribute('aria-live', 'off');
+  var feedLive = procCell('sr-only', '');
+  feedLive.setAttribute('aria-live', 'polite');
+  feedLive.setAttribute('aria-relevant', 'additions');
+  dom.chatFeed.after(feedLive);
 
   function getFeedMeta(agentName) {
     var meta = state.feedMeta.get(agentName);
     if (!meta) {
-      meta = { renderedStart: 0, hasMore: false, loadingOlder: false, serverPaginated: false };
+      meta = { start: 0, end: 0, hasMore: false, loadingOlder: false, serverMore: false,
+        unseen: new Set(), tail: null, tailTimer: null };
       state.feedMeta.set(agentName, meta);
     }
     return meta;
+  }
+
+  function messageKey(msg) {
+    return msg.id == null ? msg : String(msg.id);
+  }
+
+  function isNearBottom(el) {
+    return el.scrollHeight - el.scrollTop - el.clientHeight <= 80;
+  }
+
+  function readerMovedUp() {
+    return dom.chatFeed.clientHeight && dom.chatFeed.scrollTop < state.pinnedTop && !isNearBottom(dom.chatFeed);
+  }
+
+  function updateJump(meta) {
+    var count = meta.unseen.size;
+    var label = count ? count + ' new' : 'Jump to latest';
+    var hidden = state.followLatest && !count;
+    if (dom.jumpLatestBtn.hidden === hidden && dom.jumpLatestBtn.getAttribute('aria-label') === label) return;
+    dom.jumpLatestBtn.querySelector('span').textContent = label;
+    dom.jumpLatestBtn.setAttribute('aria-label', label);
+    dom.jumpLatestBtn.hidden = hidden;
+    updateActionBar();
+  }
+
+  function scrollFeedToBottom() {
+    if (!state.selected) return;
+    var meta = getFeedMeta(state.selected);
+    var list = state.feeds.get(state.selected) || [];
+    if (meta.end < list.length) {
+      paintWindow(state.selected, Math.max(0, list.length - FEED_PAGE_SIZE), list.length);
+    }
+    state.followLatest = true;
+    dom.chatFeed.scrollTop = dom.chatFeed.scrollHeight;
+    state.pinnedTop = dom.chatFeed.scrollTop;
+    meta.unseen.clear();
+    updateJump(meta);
+  }
+
+  // Keep the same first visible message at the same pixel even when the opposite
+  // end is evicted and the total scroll height barely changes.
+  function captureAnchor() {
+    var top = dom.chatFeed.getBoundingClientRect().top;
+    for (var card of state.feedNodeMap.values()) {
+      var rect = card.getBoundingClientRect();
+      if (rect.bottom > top) return { card: card, offset: rect.top - top };
+    }
+  }
+
+  function restoreAnchor(anchor) {
+    if (!anchor || !anchor.card.isConnected) return;
+    var top = dom.chatFeed.getBoundingClientRect().top;
+    dom.chatFeed.scrollTop += anchor.card.getBoundingClientRect().top - top - anchor.offset;
+  }
+
+  // The cached list can extend past either end of the mounted [start, end) range.
+  function paintWindow(name, start, end) {
+    var meta = getFeedMeta(name);
+    var list = state.feeds.get(name);
+    var rows = list.slice(start, end);
+    var keys = new Set(rows.map(messageKey));
+    state.feedNodeMap.forEach(function (card, key) {
+      if (!keys.has(key)) card.remove();
+    });
+    var next = new Map();
+    var cursor = dom.chatFeed.querySelector('.msg-card');
+    rows.forEach(function (msg) {
+      var key = messageKey(msg);
+      var card = state.feedNodeMap.get(key);
+      if (!card) {
+        card = createMessageElement(msg, name, meta.tail === msg);
+        dom.chatFeed.insertBefore(card, cursor);
+      } else {
+        cursor = card.nextElementSibling;
+      }
+      next.set(key, card);
+    });
+    state.feedNodeMap = next;
+    meta.start = start;
+    meta.end = end;
+    meta.detached = end < list.length;
+    meta.hasMore = start > 0 || meta.serverMore;
+    ensureOlderControl(name);
   }
 
   function clearStreamTimers() {
@@ -2013,35 +2089,63 @@
     if (state.streamRaf) { window.cancelAnimationFrame(state.streamRaf); state.streamRaf = null; }
   }
 
+  function announceMessage(name, msg) {
+    if (name !== state.selected) return;
+    var author = name === MANAGER_KEY ? 'Manager' : name;
+    var line = procCell('', (normalizeRole(msg.role) === 'user' ? 'You' : author) + ': ' + extractMessageText(msg));
+    feedLive.appendChild(line);
+    while (feedLive.childElementCount > 10) feedLive.firstChild.remove();
+  }
+
+  function finishTail(name) {
+    var meta = state.feedMeta.get(name);
+    if (!meta || !meta.tail) return;
+    window.clearTimeout(meta.tailTimer);
+    var msg = meta.tail;
+    meta.tail = null;
+    if (name !== state.selected) return;
+    if (meta.tailIsNew) announceMessage(name, msg);
+    scheduleStreamUpdate(msg, false);
+  }
+
   function flushStreamUpdates() {
     clearStreamTimers();
     if (!state.streamPending.size) return;
     state.streamLastFlush = performance.now();
-    var shouldStick = state.followLatest;
-    var updatedSelected = false;
+    var name = state.selected;
     var entries = Array.from(state.streamPending.values());
     state.streamPending.clear();
-
+    if (!name || !state.feeds.has(name)) return;
+    var meta = getFeedMeta(name);
+    var list = state.feeds.get(name);
+    // Measure before any writes, including for a scroll that has not fired yet.
+    var follow = !meta.detached &&
+      (dom.chatFeed.clientHeight ? isNearBottom(dom.chatFeed) : state.followLatest);
+    var anchor = follow ? null : captureAnchor();
     entries.forEach(function (entry) {
-      if (state.selected !== entry.agentName) return;
-      var msg = entry.msg;
-      var msgId = msg.id != null ? String(msg.id) : null;
-      var card = msgId !== null ? state.feedNodeMap.get(msgId) : null;
-      if (card && card.isConnected) {
-        updateMessageElement(card, msg, entry.agentName, true);
-        updatedSelected = true;
-      }
+      var key = messageKey(entry.msg);
+      if (entry.fresh && !follow) meta.unseen.add(key);
+      var card = state.feedNodeMap.get(key);
+      if (card) updateMessageElement(card, entry.msg, name, entry.msg === meta.tail);
     });
-
-    if (updatedSelected) {
-      if (shouldStick) scrollFeedToBottom(true);
-      else dom.jumpLatestBtn.hidden = false;
+    if (meta.end < list.length && (follow || (!meta.detached && list.length - meta.start <= FEED_WINDOW))) {
+      dom.chatFeed.querySelector('.feed-empty')?.remove();
+      dom.chatFeed.setAttribute('aria-busy', 'false');
+      paintWindow(name, Math.max(meta.start, list.length - FEED_WINDOW), list.length);
+    }
+    meta.detached = meta.end < list.length;
+    if (follow) scrollFeedToBottom();
+    else {
+      state.followLatest = false;
+      restoreAnchor(anchor);
+      updateJump(meta);
     }
   }
 
-  function scheduleStreamUpdate(agentName, msg) {
-    var msgId = msg.id != null ? String(msg.id) : '';
-    state.streamPending.set(agentName + '\0' + msgId, { agentName: agentName, msg: msg });
+  function scheduleStreamUpdate(msg, fresh) {
+    var key = messageKey(msg);
+    var pending = state.streamPending.get(key);
+    state.streamPending.set(key, { msg: msg, fresh: fresh || (pending && pending.fresh) });
     if (state.streamTimer || state.streamRaf) return;
     var elapsed = performance.now() - state.streamLastFlush;
     var wait = Math.max(0, STREAM_THROTTLE_MS - elapsed);
@@ -2080,7 +2184,8 @@
   }
 
   function renderFullFeed(agentName, preservePosition) {
-    flushStreamUpdates();
+    clearStreamTimers();
+    state.streamPending.clear();
     var position = dom.chatFeed.scrollTop;
     var follow = !preservePosition || (state.followLatest && !readerMovedUp());
     state.renderedFeed = agentName;
@@ -2125,117 +2230,68 @@
     }
 
     var meta = getFeedMeta(agentName);
-    if (!preservePosition) {
-      meta.renderedStart = Math.max(0, list.length - FEED_PAGE_SIZE);
-      if (meta.renderedStart > 0) meta.hasMore = true;
-    } else if (meta.renderedStart > list.length) {
-      meta.renderedStart = Math.max(0, list.length - FEED_PAGE_SIZE);
-    }
-
-    var frag = document.createDocumentFragment();
-    for (var idx = meta.renderedStart; idx < list.length; idx += 1) {
-      var m = list[idx];
-      var node = createMessageElement(m, agentName, false);
-      if (m.id != null) state.feedNodeMap.set(String(m.id), node);
-      frag.appendChild(node);
-    }
-    dom.chatFeed.appendChild(frag);
-    ensureOlderControl(agentName);
-    if (follow) scrollFeedToBottom(true);
+    paintWindow(agentName, Math.max(0, list.length - FEED_PAGE_SIZE), list.length);
+    if (follow) scrollFeedToBottom();
     else {
       state.followLatest = false;
       dom.chatFeed.scrollTop = position;
-      dom.jumpLatestBtn.hidden = false;
+      updateJump(meta);
     }
   }
 
-  async function loadOlderMessages(agentName) {
-    if (!agentName || state.selected !== agentName) return;
-    var meta = getFeedMeta(agentName);
+  function uniqueMessages(items, known) {
+    var ids = new Set((known || []).map(messageKey));
+    return items.filter(function (item) {
+      if (!item || ids.has(messageKey(item))) return false;
+      ids.add(messageKey(item));
+      return true;
+    });
+  }
+
+  function feedUrl(name) {
+    var path = name === MANAGER_KEY ? '/api/manager' : '/api/agents/' + encodeURIComponent(name) + '/feed';
+    return path + '?limit=' + FEED_PAGE_SIZE;
+  }
+
+  async function loadOlderMessages(name) {
+    if (!name || state.selected !== name) return;
+    var meta = getFeedMeta(name);
     if (meta.loadingOlder || !meta.hasMore) return;
-    var list = state.feeds.get(agentName) || [];
-
-    // 1. If we already have older messages buffered in memory, render the next page
-    if (meta.renderedStart > 0) {
-      var prevHeight = dom.chatFeed.scrollHeight;
-      var prevTop = dom.chatFeed.scrollTop;
-      var nextStart = Math.max(0, meta.renderedStart - FEED_PAGE_SIZE);
-      var frag = document.createDocumentFragment();
-      for (var i = nextStart; i < meta.renderedStart; i += 1) {
-        var m = list[i];
-        var el = createMessageElement(m, agentName, false);
-        if (m.id != null) state.feedNodeMap.set(String(m.id), el);
-        frag.appendChild(el);
-      }
-      meta.renderedStart = nextStart;
-      meta.hasMore = nextStart > 0 || meta.serverPaginated;
-      var olderCtrl = dom.chatFeed.querySelector('.feed-load-older');
-      if (olderCtrl && olderCtrl.nextSibling) {
-        dom.chatFeed.insertBefore(frag, olderCtrl.nextSibling);
-      } else if (olderCtrl) {
-        dom.chatFeed.appendChild(frag);
-      } else {
-        dom.chatFeed.insertBefore(frag, dom.chatFeed.firstChild);
-      }
-      ensureOlderControl(agentName);
-      dom.chatFeed.scrollTop = prevTop + (dom.chatFeed.scrollHeight - prevHeight);
-      return;
-    }
-
-    // 2. Otherwise fetch an older page from the server if supported
-    if (!meta.serverPaginated || agentName === MANAGER_KEY || !list.length || list[0].id == null) {
-      meta.hasMore = false;
-      ensureOlderControl(agentName);
-      return;
-    }
-
-    var oldestId = String(list[0].id);
+    var list = state.feeds.get(name);
     meta.loadingOlder = true;
-    ensureOlderControl(agentName);
+    ensureOlderControl(name);
     try {
-      var feed = await apiFetch('/api/agents/' + encodeURIComponent(agentName) + '/feed?limit=' + FEED_PAGE_SIZE + '&before=' + encodeURIComponent(oldestId));
-      if (state.selected !== agentName) return;
-      var rawItems = Array.isArray(feed) ? feed : (feed && Array.isArray(feed.messages) ? feed.messages : []);
-      var existingIds = new Set();
-      list.forEach(function (item) { if (item && item.id != null) existingIds.add(String(item.id)); });
-      var fresh = rawItems.filter(function (item) {
-        return item && (item.id == null || !existingIds.has(String(item.id)));
-      });
-      if (!fresh.length) {
-        meta.hasMore = false;
-        meta.serverPaginated = false;
-      } else {
-        var prevHeight2 = dom.chatFeed.scrollHeight;
-        var prevTop2 = dom.chatFeed.scrollTop;
-        var combined = fresh.concat(list);
-        state.feeds.set(agentName, combined);
-        var renderSliceStart = Math.max(0, fresh.length - FEED_PAGE_SIZE);
-        var frag2 = document.createDocumentFragment();
-        for (var j = renderSliceStart; j < fresh.length; j += 1) {
-          var fm = fresh[j];
-          var fel = createMessageElement(fm, agentName, false);
-          if (fm.id != null) state.feedNodeMap.set(String(fm.id), fel);
-          frag2.appendChild(fel);
+      var added = 0;
+      if (!meta.start && meta.serverMore && list.length && list[0].id != null) {
+        var url = feedUrl(name) + '&before=' + encodeURIComponent(String(list[0].id));
+        var feed = await apiFetch(url);
+        if (state.selected !== name || state.feeds.get(name) !== list) return;
+        var raw = Array.isArray(feed) ? feed : feed.messages || [];
+        var fresh = uniqueMessages(raw, list);
+        added = fresh.length;
+        meta.serverMore = added > 0 && (feed.has_more ?? raw.length === FEED_PAGE_SIZE);
+        list.unshift(...fresh);
+        // The reader may have returned to latest while this page was in flight.
+        // Cache it without evicting any of the rows now in view.
+        if (meta.start || dom.chatFeed.scrollTop >= 180) {
+          meta.start += added;
+          meta.end += added;
+          meta.hasMore = meta.start > 0 || meta.serverMore;
+          return;
         }
-        meta.renderedStart = renderSliceStart;
-        var serverHasMore = (feed && typeof feed.has_more === 'boolean') ? feed.has_more : (rawItems.length >= FEED_PAGE_SIZE && fresh.length >= FEED_PAGE_SIZE);
-        meta.serverPaginated = serverHasMore && renderSliceStart === 0;
-        meta.hasMore = renderSliceStart > 0 || meta.serverPaginated;
-        var olderCtrl2 = dom.chatFeed.querySelector('.feed-load-older');
-        if (olderCtrl2 && olderCtrl2.nextSibling) {
-          dom.chatFeed.insertBefore(frag2, olderCtrl2.nextSibling);
-        } else if (olderCtrl2) {
-          dom.chatFeed.appendChild(frag2);
-        } else {
-          dom.chatFeed.insertBefore(frag2, dom.chatFeed.firstChild);
-        }
-        dom.chatFeed.scrollTop = prevTop2 + (dom.chatFeed.scrollHeight - prevHeight2);
       }
+      var anchor = captureAnchor();
+      var start = Math.max(0, meta.start + added - FEED_PAGE_SIZE);
+      var end = Math.min(meta.end + added, start + FEED_WINDOW);
+      paintWindow(name, start, end);
+      restoreAnchor(anchor);
+      state.followLatest = end === list.length && isNearBottom(dom.chatFeed);
+      updateJump(meta);
     } catch (err) {
       if (!(err instanceof AuthError)) showToast('Could not load older messages. ' + err.message, 'error');
     } finally {
       meta.loadingOlder = false;
-      if (state.selected === agentName) ensureOlderControl(agentName);
+      if (state.selected === name) ensureOlderControl(name);
     }
   }
 
@@ -2261,76 +2317,44 @@
     dom.jumpLatestBtn.hidden = true;
   }
 
-  function appendMessageToFeed(agentName, msg) {
-    var request = state.feedRequests.get(agentName);
-    if (request) request.events.push(msg);
-    if (!state.feeds.has(agentName)) {
-      state.feeds.set(agentName, []);
-    }
-    var list = state.feeds.get(agentName);
-    var msgId = msg.id != null ? String(msg.id) : null;
+  function appendMessageToFeed(name, msg) {
+    var request = state.feedRequests.get(name);
+    if (request) request.events.set(messageKey(msg), msg);
+    if (!state.feeds.has(name)) state.feeds.set(name, []);
+    var list = state.feeds.get(name);
+    var key = messageKey(msg);
+    var index = list.length - 1;
+    while (index >= 0 && messageKey(list[index]) !== key) index--;
+    var fresh = index < 0;
+    if (fresh) list.push(msg);
+    else list[index] = msg;
 
-    // Update existing message in-place when streaming updates share the same msg.id (throttled ~10 Hz)
-    if (msgId !== null) {
-      var existingIdx = -1;
-      if (list.length && list[list.length - 1].id != null && String(list[list.length - 1].id) === msgId) {
-        existingIdx = list.length - 1;
-      } else {
-        for (var k = list.length - 2; k >= 0; k -= 1) {
-          if (list[k].id != null && String(list[k].id) === msgId) {
-            existingIdx = k;
-            break;
-          }
-        }
+    if (state.selected !== name) {
+      if (fresh) {
+        state.unread.set(name, (state.unread.get(name) || 0) + 1);
+        if (name === MANAGER_KEY) renderManager();
+        else renderSidebar();
       }
-      if (existingIdx !== -1) {
-        list[existingIdx] = msg;
-        if (state.selected === agentName) {
-          if (state.feedNodeMap.has(msgId)) {
-            scheduleStreamUpdate(agentName, msg);
-          }
-        }
-        return;
-      }
-    }
-
-    // Flush any pending throttled update for a previous streaming message before appending a new message
-    if (state.streamPending.size && state.selected === agentName) {
-      flushStreamUpdates();
-    }
-
-    // Avoid exact duplicate consecutive messages (e.g. optimistic + WS echo)
-    var last = list[list.length - 1];
-    if (
-      last &&
-      normalizeRole(last.role) === normalizeRole(msg.role) &&
-      extractMessageText(last) === extractMessageText(msg) &&
-      ((last.attachments && last.attachments.length) || 0) === ((msg.attachments && msg.attachments.length) || 0) &&
-      (last.ts === msg.ts || Math.abs((Number(last.ts) || 0) - (Number(msg.ts) || 0)) < 2)
-    ) {
       return;
     }
 
-    list.push(msg);
-
-    if (state.selected === agentName) {
-      var shouldStick = state.followLatest;
-      var emptyNode = dom.chatFeed.querySelector('.feed-empty');
-      if (emptyNode) emptyNode.remove();
-      dom.chatFeed.setAttribute('aria-busy', 'false');
-      var el = createMessageElement(msg, agentName, false);
-      if (msgId !== null) state.feedNodeMap.set(msgId, el);
-      dom.chatFeed.appendChild(el);
-      if (shouldStick) {
-        scrollFeedToBottom(true);
-      } else {
-        dom.jumpLatestBtn.hidden = false;
-      }
-    } else {
-      state.unread.set(agentName, (state.unread.get(agentName) || 0) + 1);
-      if (agentName === MANAGER_KEY) renderManager();
-      else renderSidebar();
+    var meta = getFeedMeta(name);
+    var role = normalizeRole(msg.role);
+    // A queued user message can arrive while the previous reply is still growing.
+    if (meta.tail && role !== 'user' && (fresh || role === 'agent' && messageKey(meta.tail) !== key)) {
+      finishTail(name);
     }
+    if (role === 'agent') {
+      meta.tailIsNew = fresh || Boolean(meta.tail && meta.tailIsNew);
+      meta.tail = msg;
+      window.clearTimeout(meta.tailTimer);
+      var agent = name === MANAGER_KEY ? state.manager : state.agents.get(name);
+      // Some providers only send a completed message, with no following state event.
+      if (agent?.status !== 'working') {
+        meta.tailTimer = window.setTimeout(function () { finishTail(name); }, 500);
+      }
+    } else if (fresh) announceMessage(name, msg);
+    scheduleStreamUpdate(msg, fresh);
   }
 
   // ------------------------------------------------------------------------
@@ -2391,35 +2415,62 @@
     }
   }
 
-  async function loadFeed(name) {
-    var request = { id: ++state.feedSequence, events: [] };
+  function loadFeed(name) {
+    var pending = state.feedRequests.get(name);
+    if (pending) return pending.promise;
+    var request = { events: new Map() };
+    request.promise = fetchLatest(name, request);
+    return request.promise;
+  }
+
+  async function fetchLatest(name, request) {
     state.feedRequests.set(name, request);
     try {
-      var url = name === MANAGER_KEY
-        ? '/api/manager'
-        : '/api/agents/' + encodeURIComponent(name) + '/feed?limit=' + FEED_PAGE_SIZE;
-      var feed = await apiFetch(url);
+      var feed = await apiFetch(feedUrl(name));
       if (state.feedRequests.get(name) !== request) return;
       var items = Array.isArray(feed) ? feed.slice() : (feed && Array.isArray(feed.messages) ? feed.messages.slice() : []);
       var rawLen = items.length;
+      items = uniqueMessages(items);
       request.events.forEach(function (msg) {
         var idx = items.findIndex(function (item) { return msg.id != null && item.id != null && String(item.id) === String(msg.id); });
         if (idx >= 0) items[idx] = msg;
-        else if (!items.some(function (item) { return item.role === msg.role && item.ts === msg.ts && extractMessageText(item) === extractMessageText(msg); })) items.push(msg);
+        else if (msg.id != null || !items.some(function (item) { return item.role === msg.role && item.ts === msg.ts && extractMessageText(item) === extractMessageText(msg); })) items.push(msg);
       });
-      state.feeds.set(name, items);
       var meta = getFeedMeta(name);
-      if (rawLen > FEED_PAGE_SIZE) {
-        // Server ignored ?limit= and returned full history; keep in memory and render only recent messages
-        meta.serverPaginated = false;
-        meta.renderedStart = Math.max(0, items.length - FEED_PAGE_SIZE);
-        meta.hasMore = meta.renderedStart > 0;
-      } else {
-        meta.renderedStart = 0;
-        var explicitMore = feed && typeof feed.has_more === 'boolean' ? feed.has_more : null;
-        meta.serverPaginated = name !== MANAGER_KEY && (explicitMore !== null ? explicitMore : rawLen >= FEED_PAGE_SIZE);
-        meta.hasMore = meta.serverPaginated;
+      var cached = state.feeds.get(name);
+      if (meta.tail) {
+        // A reconnect may replace the object or miss the final status event.
+        var tailKey = messageKey(meta.tail);
+        var snapshot = items.find(function (item) { return messageKey(item) === tailKey; });
+        if (snapshot) meta.tail = snapshot;
+        var agent = name === MANAGER_KEY ? state.manager : state.agents.get(name);
+        if (agent?.status !== 'working' || !snapshot) finishTail(name);
       }
+      if (state.selected === name && cached?.length && state.feedNodeMap.size &&
+          (!state.followLatest || readerMovedUp())) {
+        // A reconnect must not replace the history the reader is inspecting.
+        var latest = uniqueMessages(items, cached);
+        // Catch edits to a streamed reply that completed during the disconnect.
+        var updates = new Map(items.map(function (item) { return [messageKey(item), item]; }));
+        cached.forEach(function (old, index) {
+          var updated = updates.get(messageKey(old));
+          if (updated && (old.text !== updated.text || old.role !== updated.role)) {
+            cached[index] = updated;
+            scheduleStreamUpdate(updated, false);
+          }
+        });
+        cached.push(...latest);
+        meta.detached = meta.end < cached.length;
+        latest.forEach(function (msg) { meta.unseen.add(messageKey(msg)); });
+        state.followLatest = false;
+        updateJump(meta);
+        return;
+      }
+      state.feeds.set(name, items);
+      meta.serverMore = items[0]?.id != null &&
+        (feed?.has_more ?? rawLen === FEED_PAGE_SIZE);
+      meta.start = meta.end = 0;
+      meta.detached = false;
       if (state.agents.get(name)?.status === 'error') {
         updateReason(name, items);
         refreshDecisions();
@@ -2605,7 +2656,7 @@
 
   async function probeManagerOnce() {
     try {
-      var res = await fetch('/api/manager', { credentials: 'same-origin' });
+      var res = await fetch(feedUrl(MANAGER_KEY), { credentials: 'same-origin' });
       if (res.status === 401) {
         showUnauthorized();
         return;
@@ -2650,9 +2701,21 @@
     if (name !== MANAGER_KEY && !state.agents.has(name)) return;
     if (!background) setView('agents');
     var changed = state.selected !== name || state.renderedFeed !== name;
+    if (changed && state.selected) {
+      var previous = getFeedMeta(state.selected);
+      window.clearTimeout(previous.tailTimer);
+      previous.tail = null;
+    }
     switchDraft(name);
     state.selected = name;
-    if (changed) { state.followLatest = true; state.pinnedTop = 0; }
+    if (changed) {
+      clearStreamTimers();
+      state.streamPending.clear();
+      state.followLatest = true;
+      state.pinnedTop = 0;
+      getFeedMeta(name).unseen.clear();
+      feedLive.replaceChildren();
+    }
     state.unread.delete(name);
     renderSidebar();
     renderManager();
@@ -2833,6 +2896,7 @@
       var name = String(ev.agent.name);
       if (state.manager.available && name.toLowerCase() === String(state.manager.name || 'manager').toLowerCase()) {
         Object.assign(state.manager, ev.agent);
+        if (state.manager.status !== 'working') finishTail(MANAGER_KEY);
         renderManager();
         if (state.selected === MANAGER_KEY) {
           renderActiveHeader();
@@ -2852,9 +2916,7 @@
       }
       renderSidebar();
       if (state.selected === name) {
-        if (normalizeStatus(ev.agent.status) !== 'working' && state.streamPending.size) {
-          flushStreamUpdates();
-        }
+        if (updated.status !== 'working') finishTail(name);
         renderActiveHeader();
       }
       return;
@@ -2900,6 +2962,7 @@
     drafts.delete(name);
     state.agents.delete(name);
     state.feeds.delete(name);
+    window.clearTimeout(state.feedMeta.get(name)?.tailTimer);
     state.feedMeta.delete(name);
     state.unread.delete(name);
     state.feedRequests.delete(name);
@@ -4060,7 +4123,7 @@
       { label: 'Keyboard shortcuts', hint: 'F1', run: openShortcuts }
     ];
     if (state.selected) {
-      commands.push({ label: 'Jump to latest message', hint: 'F7', run: function () { scrollFeedToBottom(true); dom.chatFeed.focus(); } });
+      commands.push({ label: 'Jump to latest message', hint: 'F7', run: function () { scrollFeedToBottom(); dom.chatFeed.focus(); } });
       if (state.selected !== MANAGER_KEY) {
         if (!dom.stopAgentBtn.disabled) commands.push({ label: 'Stop agent ' + state.selected, hint: 'F8', run: handleStopAgent });
         commands.push({ label: 'Remove agent ' + state.selected + '…', hint: 'Confirmation', run: handleRequestRemoveAgent });
@@ -4341,7 +4404,7 @@
 
   function showTab(name) {
     if (mobileLayout.matches && name !== 'feed' && dom.chatFeed.clientHeight) {
-      state.followLatest = isNearBottom(dom.chatFeed);
+      state.followLatest = !getFeedMeta(state.selected).detached && isNearBottom(dom.chatFeed);
     }
     shell.dataset.tab = name;
     tabs.forEach(function (tab) {
@@ -4351,7 +4414,7 @@
     });
     setMoreMenu(false);
     syncToggleState();
-    if (name === 'feed' && state.followLatest && dom.chatFeed.clientHeight) scrollFeedToBottom(true);
+    if (name === 'feed' && state.followLatest && dom.chatFeed.clientHeight) scrollFeedToBottom();
   }
 
   function syncToggleState() {
@@ -4404,7 +4467,7 @@
         dom.jumpLatestBtn.hidden = false;
         return;
       }
-      scrollFeedToBottom(true);
+      scrollFeedToBottom();
     }).observe(dom.chatFeed);
   }
 
@@ -4715,16 +4778,23 @@
       feedScrollRaf = window.requestAnimationFrame(function () {
         feedScrollRaf = 0;
         if (!dom.chatFeed.clientHeight) return;
-        var nearBottom = isNearBottom(dom.chatFeed);
+        var meta = state.feedMeta.get(state.selected);
+        if (!meta) return;
+        if (meta.detached && isNearBottom(dom.chatFeed)) {
+          var anchor = captureAnchor();
+          var end = Math.min(meta.end + FEED_PAGE_SIZE, state.feeds.get(state.selected).length);
+          paintWindow(state.selected, Math.max(meta.start, end - FEED_WINDOW), end);
+          restoreAnchor(anchor);
+        }
+        var nearBottom = !meta.detached && isNearBottom(dom.chatFeed);
         if (nearBottom) state.pinnedTop = dom.chatFeed.scrollTop;
         if (state.followLatest !== nearBottom) {
           state.followLatest = nearBottom;
-          dom.jumpLatestBtn.hidden = nearBottom;
-          updateActionBar();
+          if (nearBottom) meta.unseen.clear();
+          updateJump(meta);
         }
         if (dom.chatFeed.scrollTop < 180 && state.selected) {
-          var meta = state.feedMeta.get(state.selected);
-          if (meta && meta.hasMore && !meta.loadingOlder) {
+          if (meta.hasMore && !meta.loadingOlder) {
             loadOlderMessages(state.selected);
           }
         }
@@ -4739,7 +4809,7 @@
       }
     });
     dom.jumpLatestBtn.addEventListener('click', function () {
-      scrollFeedToBottom(true);
+      scrollFeedToBottom();
       dom.chatFeed.focus();
     });
     dom.chatFeed.addEventListener('click', function (e) {

@@ -229,7 +229,7 @@ label.menu-item { justify-content: flex-start; }
 .attach-chips { max-height: 14dvh; overflow-y: auto; }
 .composer .composer-input { max-height: min(180px, 22dvh); }
 .msg-body .md-code-block pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-.chat-feed { scroll-padding-block: 12px; }
+.chat-feed { scroll-padding-block: 12px; overflow-anchor: none; }
 .workspace :is(button, summary, input:not([type="checkbox"], [type="file"]), select),
 .modal-overlay :is(button, input:not([type="checkbox"], [type="file"]), select) { min-width: 44px; min-height: 44px; }
 
@@ -266,13 +266,14 @@ label.menu-item { justify-content: flex-start; }
 .example-btn:hover { background: var(--bg-hover); border-color: var(--border-strong); }
 
 /* Messages */
-.msg-card { flex-shrink: 0; min-width: 0; font-size: 15px; line-height: 1.5; content-visibility: auto; contain-intrinsic-size: auto 96px; contain: layout style; }
+.msg-card { flex-shrink: 0; min-width: 0; font-size: 15px; line-height: 1.5; contain: layout style; }
+.msg-body.stream-tail { white-space: pre-wrap; overflow-wrap: anywhere; }
 .feed-load-older { display: flex; justify-content: center; padding: 4px 0 8px; flex-shrink: 0; }
 .msg-card[data-role="user"] { align-self: flex-end; max-width: 85%; padding: 10px 18px; border-radius: 20px; background: var(--bg-bubble); }
 .msg-card[data-role="error"] { padding: 12px 16px; border: 1px solid var(--danger-border); border-radius: 14px; background: var(--danger-soft); color: var(--danger-text); }
 .msg-header { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); }
 /* Measure wrapped names and messages before restoring the feed scroll position. */
-.msg-card[data-role="agent"] { content-visibility: visible; padding-left: 12px; border-left: 3px solid var(--agent-ink); }
+.msg-card[data-role="agent"] { padding-left: 12px; border-left: 3px solid var(--agent-ink); }
 .msg-card[data-role="agent"] .msg-role-tag { display: inline-block; padding: 2px 8px; background: var(--bg-subtle); color: var(--agent-ink); border-radius: 8px; }
 .msg-card[data-role="agent"] .msg-header,
 .msg-card[data-role="error"] .msg-header { position: static; width: auto; height: auto; margin: 0 0 4px; clip-path: none; font-size: 12px; font-weight: 650; }
@@ -280,7 +281,7 @@ label.menu-item { justify-content: flex-start; }
 .msg-body { overflow-wrap: anywhere; }
 .msg-card[data-role="user"] .msg-body :is(p, ul, ol) { margin-bottom: 8px; }
 .msg-card[data-role="tool"], .msg-card[data-role="result"] { font-size: 13px; line-height: 1.5; margin-top: -8px; }
-.tool-details summary { display: flex; align-items: center; gap: 12px; min-height: 36px; padding: 4px 8px; margin: 0 -8px; border-radius: 8px; cursor: pointer; list-style: none; color: var(--text-secondary); }
+.tool-details summary { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 4px 8px; margin: 0 -8px; border-radius: 8px; cursor: pointer; list-style: none; color: var(--text-secondary); }
 .tool-details summary::-webkit-details-marker { display: none; }
 .tool-details summary:hover { background: var(--bg-subtle); }
 .tool-summary-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
@@ -292,7 +293,7 @@ label.menu-item { justify-content: flex-start; }
 .tool-pre { margin: 0; font: 13px/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-primary); }
 .action-block { margin: 10px 0; font-size: 13px; line-height: 1.5; }
 .action-block .tool-summary-preview { font-family: var(--font-sans); font-size: 13px; }
-.jump-latest-btn { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--border-strong); background: var(--bg-elevated); color: var(--text-primary); box-shadow: var(--shadow-md); font-size: 13px; white-space: nowrap; }
+.jump-latest-btn { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-variant-numeric: tabular-nums; padding: 0 16px; border-radius: 999px; border: 1px solid var(--border-strong); background: var(--bg-elevated); color: var(--text-primary); box-shadow: var(--shadow-md); font-size: 13px; white-space: nowrap; }
 .jump-latest-btn:hover { background: var(--bg-hover); }
 
 /* Markdown */
