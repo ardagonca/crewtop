@@ -107,11 +107,14 @@ class ManagerCore:
             if self.over_budget():
                 self.budget_note()
                 return
-            errs = await run_manager_actions(self, mgr)
+            sections = []
+            errs = await run_manager_actions(self, mgr, sections)
         finally:
             mgr._manager_actions = False
         if errs:
-            self.auto_turn(mgr, REPORT_TAG + "\nACTION ERRORS (the other actions ran):\n- " + "\n- ".join(errs))
+            sections.append("ACTION ERRORS (the other actions ran):\n- " + "\n- ".join(errs))
+        if sections:
+            self.auto_turn(mgr, REPORT_TAG + "\n" + "\n".join(sections))
         self.after_actions()
         await self.manager_policy.maybe_compact(mgr)
 

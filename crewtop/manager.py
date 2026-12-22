@@ -18,6 +18,7 @@ from pathlib import Path
 from .agent import REPORT_TAG, Agent
 
 MAX_WORKERS = 6
+READ_CHARS = 8000
 MAX_AUTO_TURNS = 12  # manager turns triggered by reports before it must wait for the user again
 MANAGER_MODE = {"claude": "dontAsk", "agy": "plan", "codex": "read-only"}  # a manager only plans
 MAX_OPUS = 1  # Opus is for hard problems only: never more than one such worker alive
@@ -63,7 +64,9 @@ HOW TO ACT: put a JSON list of actions in a fenced block labelled crewtop:
  {{"do": "send", "to": "fix-auth", "text": "..."}},
  {{"do": "stop", "name": "fix-auth"}}]
 ```
-"cwd" is relative to {cwd}. After you spawn/send, end your reply with ONE short status line for the user, then stop: \
+Use {{"do": "read", "name": "fix-auth"}} to get the worker's latest reply without a worker turn. \
+For more pages use the returned zero-based character "offset".
+"cwd" is relative to {cwd}. After you spawn/send/read, end your reply with ONE short status line for the user, then stop: \
 crewtop sends you ONE combined "[crewtop report]" when the workers finish. Do not poll or ask for status. \
 When everything is done, answer the user with the result and no crewtop block."""
 
@@ -182,7 +185,8 @@ def parse_actions(text: str) -> tuple[list[dict], list[str]]:
 
 def summarize(acts: list[dict]) -> str:
     """'Started web-api, messaged web-design' from parsed actions."""
-    verbs = {"spawn": ("Started", "name"), "send": ("messaged", "to"), "stop": ("stopped", "name")}
+    verbs = {"spawn": ("Started", "name"), "send": ("messaged", "to"), "stop": ("stopped", "name"),
+             "read": ("read", "name")}
     parts = []
     for do, (verb, key) in verbs.items():
         names = [str(a.get(key) or a.get("name") or "?") for a in acts if a["do"] == do]
@@ -233,8 +237,8 @@ def action_error(act: dict, e: Exception) -> str:
     return f"{act.get('do')}{' ' + str(who) if who else ''}: {type(e).__name__}: {e.args[0] if isinstance(e, KeyError) and e.args else e}"
 
 
-async def run_manager_actions(host, mgr: Agent) -> list[str]:
-    """Execute the ```crewtop blocks of the manager's latest reply on `host` (the TUI app or the web Hub); returns the errors.
+async def run_manager_actions(host, mgr: Agent, reads: list[str] | None = None) -> list[str]:
+    """Execute the manager's actions, collecting requested pages in reads and returning errors.
 
     host needs: agents, find(name), spawn(coro), submit(a, text), stop_agent(a), remove_agent(a), add_worker(kw, act) -> Agent.
     """
@@ -265,8 +269,19 @@ async def run_manager_actions(host, mgr: Agent) -> list[str]:
                 host.spawn(host.submit(w, str(act["task"]), files) if files else host.submit(w, str(act["task"])))
                 continue
             w = host.find(str(act.get("to") or act.get("name") or ""))
-            if do not in ("send", "stop") or w is None or w.parent != mgr.name:
+            if do not in ("send", "stop", "read") or w is None or w.parent != mgr.name:
                 errs.append(f"{do}: unknown action or no such worker of yours ({act.get('to') or act.get('name')!r})")
+            elif do == "read":
+                offset = act.get("offset", 0)
+                if type(offset) is not int or offset < 0:
+                    errs.append(f"read {w.name}: offset must be a non-negative integer")
+                    continue
+                body = turn_text(w)
+                end = min(offset + READ_CHARS, len(body))
+                more = f', next "offset": {end}' if end < len(body) else ""
+                if reads is not None:
+                    reads.append(f"Read {w.name} ({len(body) - end} characters remaining{more}):\n"
+                                 + (body[offset:end] or "(no text)"))
             elif do == "send":
                 host.spawn(host.submit(w, str(act.get("text", "")), files) if files else host.submit(w, str(act.get("text", ""))))
             else:
@@ -302,7 +317,7 @@ def report_line(a: Agent, limit: int = 1200) -> str:
         from .eco import extract, without_notes
         notes, body = extract(body), without_notes(body) or body
     if len(body) > limit:
-        body = body[:limit] + "… (cut)" + (f"\nNotes: {notes}" if notes else "")
+        body = body[:limit] + f'… (cut) use {{"do":"read","name":"{a.name}"}}' + (f"\nNotes: {notes}" if notes else "")
     return head + ":\n  " + (body.replace("\n", "\n  ") or "(no text)")
 
 
